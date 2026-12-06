@@ -1,4 +1,4 @@
-// Emberline v0.3.0 — pure simulation core (no DOM, no Three.js).
+// Emberline v0.4.0 — pure simulation core (no DOM, no Three.js).
 //
 // A 3D turn-based wildfire-containment puzzle. The ONE verb: ACT.
 // Each turn the player performs ONE action — CUT a flammable cell
@@ -40,21 +40,29 @@
 //      wind blows TOWARD, changing on named turns) biases spread:
 //      downwind neighbours take +2 heat, upwind neighbours +0,
 //      crosswind +1. Every Nth turn, embers jump two cells downwind
-//      (+2 heat over a single-cell break). M1 hillsides run calm
-//      (windSchedule=null) so the core teaches clean; the rule is
-//      defined + unit-tested here, and the solver models it exactly.
+//      (+2 heat over a single-cell break). Layered in from M4:
+//      wind on Hillside 2, embers (every 4th turn) from Hillside 7.
+//      Hillsides 1, 3, 4, 6 and 12 run calm by design — symmetric
+//      cabin geometries where any wind starves one front and
+//      trivialises the ring, plus Hillside 4's saddle corridor
+//      where a south wind lets dumb play win by burnout
+//      (solver-proven; see DEVLOG v0.4.0).
 //  (b) Water economy — dousing costs 1 water from the tank; the
 //      tank refills only by dousing a water/tanker cell (costs the
-//      turn). Wet cells resist ignition for WET_TURNS turns. M1
-//      hillsides run waterEnabled=false (douse is free) so the core
-//      teaches clean; the rule is defined + unit-tested here.
+//      turn). Wet cells resist ignition for WET_TURNS turns. Live
+//      from Hillside 3 (tank 4), tightening to 3 on Hillsides
+//      5–10; Hillsides 1–2 run waterEnabled=false (douse is free)
+//      so the core teaches clean. The solver models both systems
+//      exactly, including a wind-aware admissible lower bound
+//      (only cells that ignite in the no-action forward spread
+//      can carry fire — actions only remove heat).
 // The systems interact (M4): wind timing changes which front
 // threatens the cabins; water routing changes which fronts you wet
 // instead of cut; ember jumps change how thick a downwind line must
 // be. A one-strategy bot (cut-only / douse-only / wind-blind) must
 // fail late hillsides — proven on a synthetic board in the tests.
 
-export const VERSION = '0.3.0';
+export const VERSION = '0.4.0';
 export const SAVE_KEY = 'emberline-save-v1';
 
 export const TOOLS = ['cut', 'douse'];
@@ -157,7 +165,7 @@ export const HILLSIDES = [
   parseHillside({
     id: 2,
     name: 'Windvane Ridge',
-    hint: 'Three gaps in the ridge, and the fire will reach them at different times. The lookout vane is still \u2014 calm air. Read the spread, seal the near gap first, and mind the creek.',
+    hint: 'The lookout vane has turned \u2014 wind blows south. Downwind ground heats twice as fast, upwind ground not at all. Three gaps in the ridge, and the fire will reach them at different times. Mind the creek.',
     map: [
       'TTTTTTTTTTT',
       'T.........T',
@@ -170,17 +178,18 @@ export const HILLSIDES = [
       'T....~~...T',
       'TTTTTTTTTTT',
     ],
+    windSchedule: [{ fromTurn: 1, dir: 'S' }],
     budget: 10, parActions: 5,
     parPath: [
-      { tool: 'cut', x: 2, y: 4 }, { tool: 'cut', x: 8, y: 4 },
-      { tool: 'cut', x: 2, y: 5 }, { tool: 'cut', x: 8, y: 5 },
+      { tool: 'douse', x: 3, y: 4 }, { tool: 'douse', x: 4, y: 5 },
+      { tool: 'cut', x: 8, y: 5 }, { tool: 'cut', x: 9, y: 4 },
       { tool: 'cut', x: 4, y: 7 },
     ],
   }),
   parseHillside({
     id: 3,
     name: 'Cabin Hollow',
-    hint: 'A cabin stands in the hollow, a spot fire is already lit in the clearing, and the main blaze is coming down the draw. Seal the gap, douse the spot fire, keep the windows lit.',
+    hint: 'A cabin stands in the hollow, a spot fire is already lit in the clearing, and the main blaze is coming down the draw. The tank is live now \u2014 each douse costs water, refill at the tanker. Keep the windows lit.',
     map: [
       'TTTTTTTTTTT',
       'T.........T',
@@ -193,6 +202,7 @@ export const HILLSIDES = [
       'T...H..**.T',
       'TTTTTTTTTTT',
     ],
+    waterEnabled: true, tankCap: 4,
     budget: 11, parActions: 6,
     parPath: [
       { tool: 'cut', x: 6, y: 5 }, { tool: 'douse', x: 7, y: 4 },
@@ -203,7 +213,7 @@ export const HILLSIDES = [
   parseHillside({
     id: 4,
     name: 'Saddleback Draw',
-    hint: 'A wide saddle of pine drops south from the pocket, and the creek runs along the north wall. The tanker waits in the north field.',
+    hint: 'A wide saddle of pine drops south from the pocket, and the creek runs along the north wall. The air is still; the tank holds 4 and the tanker waits in the north field.',
     map: [
       'TTTTTTTTTTT',
       'T........WT',
@@ -217,6 +227,7 @@ export const HILLSIDES = [
       'T.........T',
       'TTTTTTTTTTT',
     ],
+    waterEnabled: true, tankCap: 4,
     budget: 12, parActions: 7,
     parPath: [
       { tool: 'cut', x: 2, y: 5 }, { tool: 'cut', x: 3, y: 5 },
@@ -228,10 +239,10 @@ export const HILLSIDES = [
   parseHillside({
     id: 5,
     name: 'Village Edge',
-    hint: 'Six cabins stand in a row to the south and two more face the scrub draw in the east. The fire is already lit in the pocket between them.',
+    hint: 'Six cabins stand in a row to the south and two more face the scrub draw in the east. Wind blows south toward the village row; the tank holds 3 and the tanker waits in the north field.',
     map: [
       '###########',
-      'T.........T',
+      'TW........T',
       'T.########T',
       '##******..H',
       '##******..H',
@@ -242,18 +253,20 @@ export const HILLSIDES = [
       '##HHHHHH###',
       'T.........T',
     ],
+    windSchedule: [{ fromTurn: 1, dir: 'S' }],
+    waterEnabled: true, tankCap: 3,
     budget: 13, parActions: 8,
     parPath: [
       { tool: 'cut', x: 8, y: 3 }, { tool: 'cut', x: 8, y: 4 },
-      { tool: 'cut', x: 2, y: 6 }, { tool: 'cut', x: 7, y: 7 },
-      { tool: 'cut', x: 6, y: 7 }, { tool: 'cut', x: 3, y: 7 },
-      { tool: 'cut', x: 4, y: 8 }, { tool: 'cut', x: 5, y: 8 },
+      { tool: 'cut', x: 2, y: 7 }, { tool: 'cut', x: 3, y: 7 },
+      { tool: 'cut', x: 7, y: 8 }, { tool: 'cut', x: 4, y: 8 },
+      { tool: 'douse', x: 5, y: 8 }, { tool: 'douse', x: 6, y: 8 },
     ],
   }),
   parseHillside({
     id: 6,
     name: 'Two Rows of Windows',
-    hint: 'Cabins stand north and south of the pocket \u2014 four windows above the north draw, five below the south draw.',
+    hint: 'Cabins stand north and south of the pocket \u2014 four windows above the north draw, five below the south draw. The air is still; the tank holds 3 and the tanker waits in the south field.',
     map: [
       '###HHHH####',
       '###TTTT####',
@@ -263,10 +276,11 @@ export const HILLSIDES = [
       '###TTTTT###',
       '###TTTTT###',
       '###TTTTT###',
-      'T.........T',
+      'TW........T',
       'T..HHHHH..T',
       'TTTTTTTTTTT',
     ],
+    waterEnabled: true, tankCap: 3,
     budget: 14, parActions: 9,
     parPath: [
       { tool: 'cut', x: 3, y: 2 }, { tool: 'cut', x: 4, y: 2 },
@@ -279,7 +293,7 @@ export const HILLSIDES = [
   parseHillside({
     id: 7,
     name: 'Vane Hollow',
-    hint: 'The lookout vane is still. Cabins stand north, east and south of the pocket, and every draw runs through pine.',
+    hint: 'The vane points east and embers ride it \u2014 every fourth turn they jump two cells downwind, clean over a single firebreak. Cabins stand north, east and south; the tank holds 3.',
     map: [
       '###HHH#####',
       '###TTT#####',
@@ -291,13 +305,16 @@ export const HILLSIDES = [
       '###TTTTT###',
       '###TTTTT###',
       '###HHHHH###',
-      'T.........T',
+      'TW........T',
     ],
+    windSchedule: [{ fromTurn: 1, dir: 'E' }],
+    emberEvery: 4,
+    waterEnabled: true, tankCap: 3,
     budget: 15, parActions: 10,
     parPath: [
-      { tool: 'cut', x: 3, y: 2 }, { tool: 'cut', x: 4, y: 2 },
-      { tool: 'cut', x: 5, y: 2 }, { tool: 'cut', x: 9, y: 3 },
-      { tool: 'cut', x: 9, y: 4 }, { tool: 'cut', x: 3, y: 7 },
+      { tool: 'cut', x: 3, y: 2 }, { tool: 'cut', x: 8, y: 3 },
+      { tool: 'cut', x: 4, y: 2 }, { tool: 'cut', x: 9, y: 4 },
+      { tool: 'cut', x: 5, y: 1 }, { tool: 'cut', x: 3, y: 7 },
       { tool: 'cut', x: 7, y: 8 }, { tool: 'cut', x: 6, y: 8 },
       { tool: 'cut', x: 4, y: 8 }, { tool: 'douse', x: 5, y: 8 },
     ],
@@ -305,7 +322,7 @@ export const HILLSIDES = [
   parseHillside({
     id: 8,
     name: 'Creek Bend',
-    hint: 'The creek bends along the north wall and the tanker is parked in the rocks. Cabins stand north, west and south.',
+    hint: 'The creek bends along the north wall and the tanker is parked in the rocks. Wind blows west toward the wall cabins, embers jump every fourth turn; the tank holds 3.',
     map: [
       '##HHH###W##',
       '##TTT~~~###',
@@ -319,11 +336,14 @@ export const HILLSIDES = [
       '##TTTTTT###',
       '##HHHHHH###',
     ],
+    windSchedule: [{ fromTurn: 1, dir: 'W' }],
+    emberEvery: 4,
+    waterEnabled: true, tankCap: 3,
     budget: 16, parActions: 11,
     parPath: [
-      { tool: 'cut', x: 2, y: 1 }, { tool: 'cut', x: 3, y: 1 },
-      { tool: 'cut', x: 4, y: 1 }, { tool: 'douse', x: 1, y: 3 },
-      { tool: 'douse', x: 1, y: 4 }, { tool: 'cut', x: 2, y: 7 },
+      { tool: 'cut', x: 2, y: 1 }, { tool: 'cut', x: 1, y: 3 },
+      { tool: 'cut', x: 3, y: 1 }, { tool: 'douse', x: 1, y: 4 },
+      { tool: 'douse', x: 4, y: 1 }, { tool: 'cut', x: 2, y: 7 },
       { tool: 'cut', x: 7, y: 8 }, { tool: 'cut', x: 6, y: 8 },
       { tool: 'cut', x: 3, y: 8 }, { tool: 'cut', x: 4, y: 9 },
       { tool: 'cut', x: 5, y: 9 },
@@ -332,7 +352,7 @@ export const HILLSIDES = [
   parseHillside({
     id: 9,
     name: 'Tanker Track',
-    hint: 'The tanker track ends at the west wall. A scrub draw runs east, and cabin rows stand north and south.',
+    hint: 'The tanker track ends at the west wall. Wind blows east down the scrub draw, embers jump every fourth turn; the tank holds 3 \u2014 refill at the west wall.',
     map: [
       '##HHHH#####',
       '##TTTT#####',
@@ -346,11 +366,14 @@ export const HILLSIDES = [
       '##TTTTTT###',
       '##HHHHHH###',
     ],
+    windSchedule: [{ fromTurn: 1, dir: 'E' }],
+    emberEvery: 4,
+    waterEnabled: true, tankCap: 3,
     budget: 17, parActions: 12,
     parPath: [
-      { tool: 'cut', x: 2, y: 2 }, { tool: 'cut', x: 8, y: 3 },
-      { tool: 'cut', x: 3, y: 2 }, { tool: 'cut', x: 9, y: 4 },
-      { tool: 'cut', x: 5, y: 1 }, { tool: 'cut', x: 4, y: 1 },
+      { tool: 'cut', x: 8, y: 3 }, { tool: 'cut', x: 9, y: 4 },
+      { tool: 'cut', x: 2, y: 2 }, { tool: 'cut', x: 5, y: 1 },
+      { tool: 'cut', x: 4, y: 1 }, { tool: 'cut', x: 3, y: 1 },
       { tool: 'cut', x: 2, y: 8 }, { tool: 'cut', x: 3, y: 8 },
       { tool: 'cut', x: 4, y: 8 }, { tool: 'cut', x: 7, y: 9 },
       { tool: 'cut', x: 6, y: 9 }, { tool: 'cut', x: 5, y: 9 },
@@ -359,7 +382,7 @@ export const HILLSIDES = [
   parseHillside({
     id: 10,
     name: 'Seven Chimneys',
-    hint: 'Seven chimneys smoke in the south row. Four more cabins stand north, and two face the east gap.',
+    hint: 'Seven chimneys smoke in the south row. Four more cabins stand north, and two face the east gap. Wind blows east, embers jump every fourth turn; the tank holds 3.',
     map: [
       '##HHHH#####',
       '##TTTT#####',
@@ -367,17 +390,20 @@ export const HILLSIDES = [
       '##*******TH',
       '##*^^^^^*TH',
       '##*******##',
-      '##TTTTTTT##',
+      '##TTTTTTTW#',
       '##TTTTTTT##',
       '##TTTTTTT##',
       '##TTTTTTT##',
       '##HHHHHHH##',
     ],
+    windSchedule: [{ fromTurn: 1, dir: 'E' }],
+    emberEvery: 4,
+    waterEnabled: true, tankCap: 3,
     budget: 18, parActions: 13,
     parPath: [
-      { tool: 'cut', x: 2, y: 2 }, { tool: 'cut', x: 3, y: 2 },
-      { tool: 'cut', x: 4, y: 2 }, { tool: 'douse', x: 9, y: 3 },
-      { tool: 'douse', x: 9, y: 4 }, { tool: 'cut', x: 5, y: 1 },
+      { tool: 'cut', x: 2, y: 2 }, { tool: 'cut', x: 9, y: 3 },
+      { tool: 'cut', x: 3, y: 2 }, { tool: 'douse', x: 9, y: 4 },
+      { tool: 'cut', x: 5, y: 1 }, { tool: 'cut', x: 4, y: 1 },
       { tool: 'cut', x: 2, y: 8 }, { tool: 'cut', x: 3, y: 8 },
       { tool: 'cut', x: 4, y: 8 }, { tool: 'cut', x: 8, y: 9 },
       { tool: 'cut', x: 7, y: 9 }, { tool: 'cut', x: 5, y: 9 },
@@ -387,7 +413,7 @@ export const HILLSIDES = [
   parseHillside({
     id: 11,
     name: 'Lookout Ring',
-    hint: 'The creek runs down the west wall. Cabins stand north, east and south \u2014 the ring is nearly closed.',
+    hint: 'The creek runs down the west wall. Wind blows east away from the water, embers jump every fourth turn; the tank holds 4 \u2014 refill at the creek.',
     map: [
       '##HHHHH####',
       '##TTTTT####',
@@ -401,12 +427,15 @@ export const HILLSIDES = [
       '##TTTTTTT##',
       '##HHHHHHH##',
     ],
+    windSchedule: [{ fromTurn: 1, dir: 'E' }],
+    emberEvery: 4,
+    waterEnabled: true, tankCap: 4,
     budget: 19, parActions: 14,
     parPath: [
-      { tool: 'cut', x: 2, y: 2 }, { tool: 'cut', x: 3, y: 2 },
-      { tool: 'cut', x: 4, y: 2 }, { tool: 'douse', x: 9, y: 3 },
-      { tool: 'douse', x: 9, y: 4 }, { tool: 'cut', x: 5, y: 1 },
-      { tool: 'douse', x: 6, y: 1 }, { tool: 'cut', x: 2, y: 8 },
+      { tool: 'cut', x: 2, y: 2 }, { tool: 'cut', x: 9, y: 3 },
+      { tool: 'cut', x: 3, y: 2 }, { tool: 'douse', x: 9, y: 4 },
+      { tool: 'cut', x: 6, y: 1 }, { tool: 'cut', x: 4, y: 1 },
+      { tool: 'douse', x: 5, y: 1 }, { tool: 'cut', x: 2, y: 8 },
       { tool: 'cut', x: 3, y: 8 }, { tool: 'cut', x: 8, y: 9 },
       { tool: 'cut', x: 7, y: 9 }, { tool: 'cut', x: 4, y: 9 },
       { tool: 'douse', x: 5, y: 9 }, { tool: 'douse', x: 6, y: 9 },
@@ -415,20 +444,21 @@ export const HILLSIDES = [
   parseHillside({
     id: 12,
     name: 'Last Ridge',
-    hint: 'Cabins ring the pocket on all four sides. Every draw out of the fire leads to a lit window.',
+    hint: 'Cabins ring the pocket on all four sides and the air is still \u2014 every draw leads to a lit window. The tank holds 9; the tanker waits in the east wall.',
     map: [
       '##HHHH#####',
       '##TTTT#####',
       '##******TTH',
       'HT******TTH',
       'HT******TTH',
-      '##******###',
+      '##******#W#',
       '##TTTTTT###',
       '##TTTTTT###',
       '##TTTTTT###',
       '##TTTTTT###',
       '##HHHHHH###',
     ],
+    waterEnabled: true, tankCap: 9,
     budget: 20, parActions: 15,
     parPath: [
       { tool: 'cut', x: 2, y: 1 }, { tool: 'cut', x: 3, y: 1 },
@@ -1057,11 +1087,36 @@ function solverMoves(board, state, timer, water, opts, remaining = 99) {
 // cabin cells through fuel cells (state FUEL/BURNING/WET on
 // pine/scrub/cabin terrain; CUT/BURNT/rock/water/tanker block).
 // Unit vertex capacities via Dinic max-flow on the split graph.
-function cabinPathLowerBound(board, state) {
+//
+// Wind-aware (M4): only cells that ignite in the no-action forward
+// spread can carry fire. Player actions only remove fuel/heat
+// (cut, douse, wet), never add heat, so the ignition set under any
+// play is a subset of the no-action ignition set (monotonicity).
+// Upwind cells that never catch — and cabins the blaze can never
+// reach before burning out — need no action and are excluded.
+// Without this, wind toward one cabin row made the opposite row
+// look threatening and the bound overestimated (H6/H12 lesson).
+function cabinPathLowerBound(board, state, timer, turn) {
   const { cols, rows, terrain } = board;
   const n = cols * rows;
+  const everIgnited = new Set();
+  {
+    const s = state.slice();
+    const t = timer.slice();
+    for (let i = 0; i < n; i++) if (s[i] === S.BURNING) everIgnited.add(i);
+    let simTurn = turn;
+    for (let step = 0; step < 120; step++) {
+      simTurn += 1;
+      const res = spreadStep(board, s, t, simTurn);
+      for (const i of res.ignited) everIgnited.add(i);
+      let anyBurning = false;
+      for (let i = 0; i < n; i++) if (s[i] === S.BURNING) { anyBurning = true; break; }
+      if (!anyBurning) break;
+    }
+  }
   const passable = (i) => isFuelTerrain(terrain[i])
-    && (state[i] === S.FUEL || state[i] === S.BURNING || state[i] === S.WET);
+    && (state[i] === S.FUEL || state[i] === S.BURNING || state[i] === S.WET)
+    && everIgnited.has(i);
   // Node ids: cell i -> in 2i, out 2i+1; source 2n, sink 2n+1.
   const SRC = 2 * n;
   const SNK = 2 * n + 1;
@@ -1192,22 +1247,26 @@ function solveFromState(board, start, maxActions, opts = {}) {
 
   // Admissible lower bound (exactness preserved): the maximum
   // number of vertex-disjoint fuel paths from burning cells to
-  // cabin cells. Every cabin path must be blocked or the cabin
+  // cabin cells, restricted to cells that ignite in the no-action
+  // forward spread (see cabinPathLowerBound — wind-aware since
+  // M4). Every such cabin path must be blocked or the cabin
   // ignites in the forward spread (a cabin ignition is a loss
-  // even when the cabin was scorched first), fire traverses any
-  // fuel chain (each burning cell delivers at least the catch
-  // heat of every fuel before burning out), and one action acts
+  // even when the cabin was scorched first), and one action acts
   // on exactly one cell, so it can block at most one
   // vertex-disjoint path. Wet cells count as fuel (a wet block
-  // still costs the action on that path), ember jumps and the
-  // water economy are ignored (both can only raise the true
-  // cost), so the bound never overestimates the actions needed.
-  // IDA* therefore starts at this limit instead of 1.
-  const lowerBound = cabinPathLowerBound(simBoard, start.state);
+  // still costs the action on that path); ember jumps can only
+  // add threats beyond 4-neighbour paths and the water economy
+  // can only raise the true cost, so the bound never overestimates
+  // the actions needed. IDA* therefore starts at this limit
+  // instead of 1.
+  const lowerBound = cabinPathLowerBound(simBoard, start.state, start.timer, start.turn);
   for (let limit = Math.max(1, lowerBound); limit <= maxActions; limit++) {
     const path = [];
     if (dfs(start.state, start.timer, start.turn, start.water, 0, limit, path)) {
-      return { actions: limit, path: [...path] };
+      // With an admissible bound the first success uses the full
+      // limit; report the path length so a bound regression can
+      // never silently overstate par.
+      return { actions: path.length, path: [...path] };
     }
     if (capped) return null;
   }

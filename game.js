@@ -1,4 +1,4 @@
-// Emberline v0.3.0 — Three.js presentation layer (M3 feel & juice).
+// Emberline v0.4.0 — Three.js presentation layer (M4 depth systems).
 // Pure sim lives in physics.js (no DOM, no Three.js). This file owns
 // rendering, input, audio, game feel and the screen stack.
 //
@@ -271,6 +271,7 @@ let hoverRing = null;
 let lookout = null; // { group, flag, vane, lamp, lampLight }
 let smokePool = null;
 let emberPool = null;
+let waterPool = null; // douse/wet/refill stream (M4: water reads as water)
 let fireLight = null;
 let camBase = new THREE.Vector3(0, 10, 12);
 let camTarget = new THREE.Vector3(0, 0, 0);
@@ -411,6 +412,20 @@ function initThree() {
     parts: Array.from({ length: embCount }, () => ({ x: 0, y: -99, z: 0, vx: 0, vy: 0, vz: 0, life: 0 })),
     cursor: 0,
   };
+  // Water stream pool (M4): douse/wet/refill spray in creek-blue so
+  // water never reads as fire. Same soft sprite, falling arc.
+  const watCount = 300;
+  const watPos = new Float32Array(watCount * 3);
+  const watGeo = new THREE.BufferGeometry();
+  watGeo.setAttribute('position', new THREE.BufferAttribute(watPos, 3));
+  const watPoints = new THREE.Points(watGeo, new THREE.PointsMaterial({ color: 0x7fc8e8, size: 0.12, map: spriteTex, transparent: true, opacity: 0.9, depthWrite: false }));
+  watPoints.frustumCulled = false;
+  scene.add(watPoints);
+  waterPool = {
+    points: watPoints,
+    parts: Array.from({ length: watCount }, () => ({ x: 0, y: -99, z: 0, vx: 0, vy: 0, vz: 0, life: 0 })),
+    cursor: 0,
+  };
 
   window.addEventListener('resize', onResize);
   renderer.domElement.addEventListener('webglcontextlost', (e) => { e.preventDefault(); });
@@ -455,6 +470,39 @@ function spawnEmbers(wx, wy, wz, n, spread = 0.35, up = 1.1) {
     p.vz = (rng() - 0.5) * 0.35;
     p.life = 0.7 + rng() * 0.8;
   }
+}
+function spawnWater(wx, wy, wz, n, spread = 0.35) {
+  if (!waterPool) return;
+  const rng = Math.random;
+  for (let i = 0; i < n; i++) {
+    const p = waterPool.parts[waterPool.cursor];
+    waterPool.cursor = (waterPool.cursor + 1) % waterPool.parts.length;
+    p.x = wx + (rng() - 0.5) * spread;
+    p.y = wy + 0.85 + rng() * 0.3;
+    p.z = wz + (rng() - 0.5) * spread;
+    p.vx = (rng() - 0.5) * 0.3;
+    p.vy = -0.4 - rng() * 0.5;
+    p.vz = (rng() - 0.5) * 0.3;
+    p.life = 0.55 + rng() * 0.5;
+  }
+}
+function waterAlive() {
+  if (!waterPool) return 0;
+  return waterPool.parts.filter((p) => p.life > 0).length;
+}
+// Wind drift in world units (M4): smoke and embers lean with the
+// wind so the compass direction reads in motion, not only in the
+// HUD. World: +x east, +z south (cellToWorld: wz grows southward).
+function windDrift() {
+  if (!state.run) return { vx: 0.1, vz: 0 };
+  const w = windAt(state.run.board, state.run.turn + 1);
+  const base = { vx: 0.08, vz: 0 };
+  if (!w) return base;
+  const push = 0.42;
+  if (w === 'E') return { vx: push, vz: 0 };
+  if (w === 'W') return { vx: -push, vz: 0 };
+  if (w === 'S') return { vx: 0, vz: push };
+  return { vx: 0, vz: -push }; // N
 }
 function embersAlive() {
   if (!emberPool) return 0;
@@ -888,7 +936,12 @@ function fireFx(kind, opts = {}) {
     const { wx, wz, wy } = cellToWorld(state.run.board, opts.cell.x, opts.cell.y);
     const spread = kind === 'clear' ? 1.6 : kind === 'fail' ? 1.0 : 0.4;
     const up = kind === 'clear' ? 2.0 : 1.1;
-    spawnEmbers(wx, wy, wz, spec.particles, spread, up);
+    // Water kinds spray creek-blue; everything else sparks ember.
+    if (kind === 'douse' || kind === 'wet' || kind === 'refill') {
+      spawnWater(wx, wy, wz, spec.particles, spread);
+    } else {
+      spawnEmbers(wx, wy, wz, spec.particles, spread, up);
+    }
   }
   if (opts.pop) showPop(opts.pop, opts.popKind || 'info');
   playSfx(opts.sfx || spec.sfx);
@@ -940,6 +993,7 @@ function feelInfo() {
   return {
     fxCounts: { ...fxCounts },
     particlesAlive: embersAlive(),
+    waterAlive: waterAlive(),
     smokeAlive: smokeAlive(),
     trauma: state.trauma,
     flashT: state.flashT,
@@ -1003,8 +1057,12 @@ function renderHillsideCards() {
     card.type = 'button';
     card.className = 'level-card';
     card.disabled = !unlocked;
+    const windTxt = board.windSchedule
+      ? `wind ${board.windSchedule.map((e) => e.dir).join('→')}${board.emberEvery ? ` · embers/${board.emberEvery}` : ''}`
+      : 'calm';
+    const tankTxt = board.waterEnabled ? `tank ${board.tankCap}` : 'tank sealed';
     card.innerHTML = unlocked
-      ? `${best ? '<span class="card-flag">⚑</span> ' : ''}Hillside ${board.id} — ${board.name} · ${board.cols}×${board.rows} · ${board.cabins.length} cabin${board.cabins.length === 1 ? '' : 's'} · par ${board.parActions}${best ? ` · Best ${best.score} <span class="card-rank">RANK ${best.rank || ''}</span>` : ''}`
+      ? `${best ? '<span class="card-flag">⚑</span> ' : ''}Hillside ${board.id} — ${board.name} · ${board.cols}×${board.rows} · ${board.cabins.length} cabin${board.cabins.length === 1 ? '' : 's'} · par ${board.parActions} · ${windTxt} · ${tankTxt}${best ? ` · Best ${best.score} <span class="card-rank">RANK ${best.rank || ''}</span>` : ''}`
       : `Hillside ${board.id} — Locked`;
     card.addEventListener('click', () => { playSfx('ui'); startHillsideById(board.id); });
     grid.appendChild(card);
@@ -1517,6 +1575,8 @@ window.__ember = {
     id: b.id, name: b.name, cabins: b.cabins.length,
     budget: b.budget, parActions: b.parActions,
     cols: b.cols, rows: b.rows,
+    windSchedule: b.windSchedule, emberEvery: b.emberEvery,
+    waterEnabled: b.waterEnabled, tankCap: b.tankCap,
   })),
   solution: (n) => {
     const board = hillsideById(n);
@@ -1661,9 +1721,10 @@ function loop(now) {
         p.x = cv.group.position.x + (Math.random() - 0.5) * 0.3;
         p.y = cv.group.position.y + 0.9;
         p.z = cv.group.position.z + (Math.random() - 0.5) * 0.3;
-        p.vx = 0.12 + Math.random() * 0.1;
+        const drift = windDrift();
+        p.vx = drift.vx + (Math.random() - 0.5) * 0.1;
         p.vy = 0.55 + Math.random() * 0.4;
-        p.vz = (Math.random() - 0.5) * 0.08;
+        p.vz = drift.vz + (Math.random() - 0.5) * 0.08;
         p.life = 1.6 + Math.random() * 1.4;
       }
     }
@@ -1706,7 +1767,8 @@ function loop(now) {
         p.x = cv.group.position.x + (Math.random() - 0.5) * 0.25;
         p.y = cv.group.position.y + 0.55;
         p.z = cv.group.position.z + (Math.random() - 0.5) * 0.25;
-        p.vx = 0.06; p.vy = 0.35 + Math.random() * 0.2; p.vz = 0;
+        const wispDrift = windDrift();
+        p.vx = wispDrift.vx * 0.6; p.vy = 0.35 + Math.random() * 0.2; p.vz = wispDrift.vz * 0.6;
         p.life = 0.9 + Math.random() * 0.6;
       }
     }
@@ -1770,6 +1832,19 @@ function loop(now) {
         p.life -= dt;
         p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
         p.vy += dt * 0.3;
+        if (p.life <= 0) p.y = -99;
+      }
+      pos.setXYZ(i, p.x, p.y, p.z);
+    });
+    pos.needsUpdate = true;
+  }
+  if (waterPool) {
+    const pos = waterPool.points.geometry.attributes.position;
+    waterPool.parts.forEach((p, i) => {
+      if (p.life > 0) {
+        p.life -= dt;
+        p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+        p.vy -= dt * 1.6; // spray arcs down onto the cell
         if (p.life <= 0) p.y = -99;
       }
       pos.setXYZ(i, p.x, p.y, p.z);
