@@ -205,10 +205,10 @@ try {
     const primaries = [...document.querySelectorAll('#menu button.primary')];
     return primaries.length === 1 && primaries[0].id === 'btn-play';
   }));
-  check('menu shows the game version (live version verifiable by eye)', /Emberline v0\.5\.0/.test(menuText), menuText.slice(0, 200));
+  check('menu shows the game version (live version verifiable by eye)', /Emberline v1\.0\.0/.test(menuText), menuText.slice(0, 200));
   check('no engine text on the player-facing menu', !/three\.js|webgl/i.test(menuText.replace(/needs WebGL/i, '')));
   check('menu lists 12 hillsides (M2)', await page.evaluate(() => window.__ember.hillsides().length === 12));
-  check('hook reports version 0.5.0 (M5)', await page.evaluate(() => window.__ember.version === '0.5.0'));
+  check('hook reports version 1.0.0 (M6 release)', await page.evaluate(() => window.__ember.version === '1.0.0'));
   check('hook certifies pars 4..15 + budgets 9..20', await page.evaluate(() => {
     const bs = window.__ember.hillsides();
     return bs.length === 12
