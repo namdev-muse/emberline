@@ -1,9 +1,9 @@
-// Emberline v0.1.0 — headless browser render check.
+// Emberline v0.2.0 — headless browser render check.
 // Serves the game dir over local HTTP, loads it in a headless browser,
-// and asserts the M1 build by hook and by eye:
+// and asserts the M2 build by hook and by eye:
 //   - the menu renders over a LIVE demo (the demo crew replays the
 //     solver route behind the panels), with the version readable,
-//     no engine text, one clear primary Play action, 3 hillsides
+//     no engine text, one clear primary Play action, 12 hillsides
 //   - Play starts hillside 1 with the HUD (turns gauge, burning
 //     count, cabin pips, CUT/DOUSE tool toggle, locked ? chips);
 //     a real keyboard cursor + Enter act, a real cell click, and
@@ -165,18 +165,18 @@ try {
     const primaries = [...document.querySelectorAll('#menu button.primary')];
     return primaries.length === 1 && primaries[0].id === 'btn-play';
   }));
-  check('menu shows the game version (live version verifiable by eye)', /Emberline v0\.1\.0/.test(menuText), menuText.slice(0, 200));
+  check('menu shows the game version (live version verifiable by eye)', /Emberline v0\.2\.0/.test(menuText), menuText.slice(0, 200));
   check('no engine text on the player-facing menu', !/three\.js|webgl/i.test(menuText.replace(/needs WebGL/i, '')));
-  check('menu lists 3 hillsides (M1)', await page.evaluate(() => window.__ember.hillsides().length === 3));
-  check('hook reports version 0.1.0', await page.evaluate(() => window.__ember.version === '0.1.0'));
-  check('hook certifies pars 4/5/6 + budgets 9/10/11', await page.evaluate(() => {
+  check('menu lists 12 hillsides (M2)', await page.evaluate(() => window.__ember.hillsides().length === 12));
+  check('hook reports version 0.2.0', await page.evaluate(() => window.__ember.version === '0.2.0'));
+  check('hook certifies pars 4..15 + budgets 9..20', await page.evaluate(() => {
     const bs = window.__ember.hillsides();
-    return bs.length === 3
-      && bs.map((b) => b.parActions).join(',') === '4,5,6'
-      && bs.map((b) => b.budget).join(',') === '9,10,11';
+    return bs.length === 12
+      && bs.map((b) => b.parActions).join(',') === '4,5,6,7,8,9,10,11,12,13,14,15'
+      && bs.map((b) => b.budget).join(',') === '9,10,11,12,13,14,15,16,17,18,19,20';
   }));
-  check('hook solver routes match par on all 3 hillsides', await page.evaluate(() =>
-    [1, 2, 3].every((n) => { const s = window.__ember.solution(n); return s && s.actions === [4, 5, 6][n - 1] && s.path.length === s.actions; })));
+  check('hook solver routes match par on all 12 hillsides', await page.evaluate(() =>
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].every((n) => { const s = window.__ember.solution(n); return s && s.actions === n + 3 && s.path.length === s.actions; })));
   const demo1 = await page.evaluate(() => ({ info: window.__ember.info(), demo: window.__ember.state.demo, demoHillside: window.__ember.state.demoHillside }));
   check('live demo runs behind the menu (fire burning, turns ticking)', demo1.demo === true && demo1.info.burning > 0, JSON.stringify(demo1));
   check('flames render in the world behind the menu', await page.evaluate(() => window.__ember.feel().flames > 0));
@@ -193,10 +193,10 @@ try {
   await page.click('#btn-hillsides');
   await page.waitForFunction(() => !document.getElementById('hillsides').classList.contains('hidden'), null, { timeout: 5000 });
   await page.waitForTimeout(800);
-  check('hillside select shows 3 hillside cards', await page.evaluate(() => document.querySelectorAll('#hillside-grid .level-card').length === 3));
-  check('hillside 1 unlocked, 2-3 locked on a fresh save', await page.evaluate(() => {
+  check('hillside select shows 12 hillside cards', await page.evaluate(() => document.querySelectorAll('#hillside-grid .level-card').length === 12));
+  check('hillside 1 unlocked, 2-12 locked on a fresh save', await page.evaluate(() => {
     const cards = [...document.querySelectorAll('#hillside-grid .level-card')];
-    return cards.length === 3 && !cards[0].disabled && cards.slice(1).every((c) => c.disabled);
+    return cards.length === 12 && !cards[0].disabled && cards.slice(1).every((c) => c.disabled);
   }));
   await shot(page, 'hillsides-1280x720.png');
   await page.click('#btn-hillsides-back');
@@ -363,7 +363,7 @@ try {
   await page.waitForFunction(() => !document.getElementById('hillsides').classList.contains('hidden'), null, { timeout: 5000 });
   check('?unlock=1 unlocks all hillside cards', await page.evaluate(() => {
     const cards = [...document.querySelectorAll('#hillside-grid .level-card')];
-    return cards.length === 3 && cards.every((c) => !c.disabled);
+    return cards.length === 12 && cards.every((c) => !c.disabled);
   }));
   await page.click('#btn-hillsides-back');
 

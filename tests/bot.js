@@ -1,4 +1,4 @@
-// Emberline v0.1.0 — bot harness (anti-slop gates).
+// Emberline v0.2.0 — bot harness (anti-slop gates).
 // Run: node tests/bot.js
 //
 // Gates:
@@ -12,13 +12,13 @@
 //  - Greedy nearest-fire bot loses every hillside: it chases the
 //    flames, dousing the first burning cell in scan order every
 //    turn instead of reading the spread and sealing gaps — it
-//    loses to the budget (and to the cabin on H3).
+//    loses to the budget (and to the cabins on cabin hillsides).
 //  - Spam bots lose every hillside: always cut / always douse the
 //    first legal cell in scan order, forever.
 //  - Random-act bot (uniform random legal act each turn, 50 seeds
 //    per hillside) wins 0/50 on every hillside: budgets sit at
 //    par+5 so flailing spends the turns before luck can seal
-//    every gap (verified 0/50 per hillside during M1 tuning).
+//    every gap (verified 0/50 per hillside during M1/M2 tuning).
 import {
   HILLSIDES, S, createRun, act, solve, legalActions, mulberry32,
 } from '../physics.js';

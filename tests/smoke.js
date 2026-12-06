@@ -1,4 +1,4 @@
-// Emberline v0.1.0 — smoke tests for the pure sim (physics.js).
+// Emberline v0.2.0 — smoke tests for the pure sim (physics.js).
 // Run: node tests/smoke.js
 import {
   VERSION, SAVE_KEY, TOOLS, WET_TURNS, FUEL, S, SCORE,
@@ -16,25 +16,26 @@ function check(name, cond, extra) {
 }
 
 console.log('smoke: Emberline ' + VERSION);
-check('version is 0.1.0', VERSION === '0.1.0', VERSION);
+check('version is 0.2.0', VERSION === '0.2.0', VERSION);
 check('save key is emberline-save-v1', SAVE_KEY === 'emberline-save-v1', SAVE_KEY);
 check('tools are cut+douse', TOOLS.join(',') === 'cut,douse', TOOLS.join(','));
 
 // --- hillside data sanity -----------------------------------------------------
-check('3 hillsides defined (M1)', HILLSIDES.length === 3);
-check('solver pars strictly increasing 4/5/6',
-  HILLSIDES.map((b) => b.parActions).join(',') === '4,5,6',
+check('12 hillsides defined (M2)', HILLSIDES.length === 12);
+check('solver pars strictly increasing 4..15 (+1 each, no cliff)',
+  HILLSIDES.map((b) => b.parActions).join(',') === '4,5,6,7,8,9,10,11,12,13,14,15',
   HILLSIDES.map((b) => b.parActions).join(','));
-check('budgets are par+5 (9/10/11)',
-  HILLSIDES.map((b) => b.budget).join(',') === '9,10,11',
+check('budgets are par+5 (9..20)',
+  HILLSIDES.map((b) => b.budget).join(',') === '9,10,11,12,13,14,15,16,17,18,19,20',
   HILLSIDES.map((b) => b.budget).join(','));
-check('M1: depth systems seeded but cold (no wind schedule, no embers, water off)',
+check('M2: depth systems still cold on all 12 (no wind schedule, no embers, water off)',
   HILLSIDES.every((b) => b.windSchedule === null && b.emberEvery === 0 && b.waterEnabled === false));
-check('hillside sizes 11x9 / 11x10 / 11x10',
-  HILLSIDES.map((b) => `${b.cols}x${b.rows}`).join(',') === '11x9,11x10,11x10',
+check('hillside sizes 11x9 / 11x10 / 11x10 / 11x11 x9',
+  HILLSIDES.map((b) => `${b.cols}x${b.rows}`).join(',') === '11x9,11x10,11x10,11x11,11x11,11x11,11x11,11x11,11x11,11x11,11x11,11x11',
   HILLSIDES.map((b) => `${b.cols}x${b.rows}`).join(','));
-check('H1/H2 have no cabin; H3 has exactly 1',
-  HILLSIDES[0].cabins.length === 0 && HILLSIDES[1].cabins.length === 0 && HILLSIDES[2].cabins.length === 1);
+check('cabin counts 0/0/1/0/8/9/10/11/12/13/14/15',
+  HILLSIDES.map((b) => b.cabins.length).join(',') === '0,0,1,0,8,9,10,11,12,13,14,15',
+  HILLSIDES.map((b) => b.cabins.length).join(','));
 check('every hillside starts uncontained (no free win)',
   HILLSIDES.every((b) => { const r = createRun(b); return !isContained(b, r.state, r.timer, 0); }));
 check('parPath length matches parActions on every hillside',
@@ -55,8 +56,8 @@ for (const board of HILLSIDES) {
     `phase=${run.phase} turn=${run.turn}`);
   check(`H${board.id} par replay ranks S`, rankFor(run) === 'S', rankFor(run));
 }
-check('scores at par are 1920/1930/2360', (() => {
-  const want = [1920, 1930, 2360];
+check('scores at par are 1920/1930/2360/2020/5570/6080/6400/6800/7310/7810/8300/8750', (() => {
+  const want = [1920, 1930, 2360, 2020, 5570, 6080, 6400, 6800, 7310, 7810, 8300, 8750];
   return HILLSIDES.every((b, i) => {
     const run = createRun(b);
     for (const m of b.parPath) act(run, m.tool, m.x, m.y);
