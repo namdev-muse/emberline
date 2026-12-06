@@ -62,7 +62,7 @@
 // be. A one-strategy bot (cut-only / douse-only / wind-blind) must
 // fail late hillsides — proven on a synthetic board in the tests.
 
-export const VERSION = '0.4.0';
+export const VERSION = '0.5.0';
 export const SAVE_KEY = 'emberline-save-v1';
 
 export const TOOLS = ['cut', 'douse'];

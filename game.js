@@ -1,4 +1,4 @@
-// Emberline v0.4.0 — Three.js presentation layer (M4 depth systems).
+// Emberline v0.5.0 — Three.js presentation layer (M5 PEAK graphics pass).
 // Pure sim lives in physics.js (no DOM, no Three.js). This file owns
 // rendering, input, audio, game feel and the screen stack.
 //
@@ -10,6 +10,11 @@
 // shows where things are (burning cells flame, wet ground darkens,
 // cabin windows stay lit), never where they should go (Orbit lesson).
 import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   VERSION, SAVE_KEY, HILLSIDES, hillsideById,
   createRun, startRun, act as simAct, solve, rankFor, legalActions,
@@ -262,6 +267,7 @@ function audioInfo() {
 
 // ------------------------------------------------------------------ three
 let renderer = null;
+let composer = null; // M5: selective bloom chain (flames/windows only)
 let scene = null;
 let camera = null;
 let boardGroup = null;
@@ -335,7 +341,81 @@ function initThree() {
   scene = new THREE.Scene();
   scene.background = new THREE.Color(0x16282e);
   scene.fog = new THREE.Fog(0x16282e, 22, 55);
+
+  // M5 software-rasteriser detection (SwiftShader/llvmpipe, e.g.
+  // headless CI): per-fragment IBL sampling and bloom run at ~1fps
+  // there, so software GL gets the direct-light scene at pixel
+  // ratio 1. Real GPUs get the full stack; the adaptive drop in the
+  // loop covers weak hardware.
+  let softwareGL = false;
+  try {
+    const gl = renderer.getContext();
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    const rendererStr = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : '';
+    softwareGL = /swiftshader|llvmpipe|software/i.test(rendererStr);
+  } catch { /* unknown renderer: assume hardware */ }
+  // ?fullfx=1 forces the full stack even on software GL (evidence
+  // captures of the hardware path; not in player-facing UI).
+  if (params.get('fullfx') === '1') softwareGL = false;
+  if (softwareGL) {
+    renderer.setPixelRatio(1);
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    // The shadow pass doubles draw cost on a CPU rasteriser; the
+    // dusk key light still models form without it.
+    renderer.shadowMap.enabled = false;
+  }
+
+  // M5 environment lighting: room IBL at low intensity so wood, brass
+  // and rock pick up soft reflections instead of reading flat.
+  if (!softwareGL) {
+    try {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      pmrem.dispose();
+    } catch { /* IBL is an enhancement; direct lights still carry the scene */ }
+  }
+
+  // M5 dusk sky dome: vertical gradient (deep teal zenith → ember
+  // horizon band → dark ground haze), painted on a canvas so the
+  // sky carries the theme instead of a flat clear colour.
+  const skyCanvas = document.createElement('canvas');
+  skyCanvas.width = 16; skyCanvas.height = 256;
+  const sctx2 = skyCanvas.getContext('2d');
+  const skyGrad = sctx2.createLinearGradient(0, 0, 0, 256);
+  skyGrad.addColorStop(0, '#0d2129');
+  skyGrad.addColorStop(0.38, '#1d3d3a');
+  skyGrad.addColorStop(0.55, '#7a4a30');
+  skyGrad.addColorStop(0.62, '#c97a3e');
+  skyGrad.addColorStop(0.7, '#3a3230');
+  skyGrad.addColorStop(1, '#101d19');
+  sctx2.fillStyle = skyGrad;
+  sctx2.fillRect(0, 0, 16, 256);
+  const skyTex = new THREE.CanvasTexture(skyCanvas);
+  skyTex.colorSpace = THREE.SRGBColorSpace;
+  const skyDome = new THREE.Mesh(
+    new THREE.SphereGeometry(72, 24, 16),
+    new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false, depthWrite: false }),
+  );
+  skyDome.renderOrder = -10;
+  scene.add(skyDome);
   camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 160);
+
+  // M5 selective bloom: threshold above 1.0 so only HDR emissives
+  // (flame cores, lit windows, the lookout lamp) glow — never the
+  // terrain or UI. Falls back to a plain render if the chain fails.
+  // Software rasterisers skip the composer entirely (see above).
+  try {
+    if (softwareGL) throw new Error('software GL: plain render');
+    composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
+    const bloom = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth, window.innerHeight), 0.55, 0.55, 1.0,
+    );
+    composer.addPass(bloom);
+    composer.addPass(new OutputPass());
+  } catch {
+    composer = null;
+  }
 
   const hemi = new THREE.HemisphereLight(0x7fa8b8, 0x1c2a20, 0.85);
   scene.add(hemi);
@@ -362,6 +442,19 @@ function initThree() {
     const ang = (i / 9) * Math.PI * 2 + rng() * 0.4;
     const dist = 24 + rng() * 14;
     ridge.position.set(Math.cos(ang) * dist, h / 2 - 1.2, Math.sin(ang) * dist - 8);
+    ridge.rotation.y = rng() * Math.PI;
+    backdrop.add(ridge);
+  }
+  // M5 far ridge layer: taller, paler silhouettes behind the near
+  // ridges so the horizon reads in three depths (board / near ridge
+  // / far ridge) instead of one ring of cones.
+  const farRidgeMat = new THREE.MeshStandardMaterial({ color: 0x33534c, roughness: 1 });
+  for (let i = 0; i < 7; i++) {
+    const h = 9 + rng() * 9;
+    const ridge = new THREE.Mesh(new THREE.ConeGeometry(9 + rng() * 8, h, 5), farRidgeMat);
+    const ang = (i / 7) * Math.PI * 2 + rng() * 0.5 + 0.3;
+    const dist = 40 + rng() * 12;
+    ridge.position.set(Math.cos(ang) * dist, h / 2 - 1.6, Math.sin(ang) * dist - 10);
     ridge.rotation.y = rng() * Math.PI;
     backdrop.add(ridge);
   }
@@ -436,6 +529,7 @@ function onResize() {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+  if (composer) composer.setSize(window.innerWidth, window.innerHeight);
   fitCamera();
 }
 
@@ -534,6 +628,11 @@ function initMats() {
   MATS.tanker = new THREE.MeshStandardMaterial({ color: 0x8a3a2a, metalness: 0.4, roughness: 0.5 });
   MATS.wood = new THREE.MeshStandardMaterial({ color: 0x5a4230, roughness: 0.95 });
   MATS.brass = new THREE.MeshStandardMaterial({ color: 0xc9a24a, metalness: 0.7, roughness: 0.35 });
+  // M5: keep the IBL subtle — it should model form, not wash the dusk out.
+  for (const m of Object.values(MATS)) m.envMapIntensity = 0.4;
+  MATS.brass.envMapIntensity = 0.9;
+  MATS.tanker.envMapIntensity = 0.7;
+  MATS.water.envMapIntensity = 0.8;
 }
 
 function buildPine(rng, charred = false) {
@@ -544,16 +643,26 @@ function buildPine(rng, charred = false) {
   const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.08, 0.5, 7), trunkMat);
   trunk.position.y = 0.25; trunk.castShadow = true;
   g.add(trunk);
+  // M5: four tiers with per-instance jitter so no two pines share a
+  // silhouette; a bare leader spike tops the tree.
   const tiers = [
-    { r: 0.42, h: 0.55, y: 0.62 },
-    { r: 0.32, h: 0.48, y: 0.95 },
-    { r: 0.21, h: 0.4, y: 1.24 },
+    { r: 0.44, h: 0.55, y: 0.6 },
+    { r: 0.35, h: 0.5, y: 0.92 },
+    { r: 0.26, h: 0.44, y: 1.2 },
+    { r: 0.16, h: 0.36, y: 1.44 },
   ];
   tiers.forEach((t, i) => {
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(t.r, t.h, 9), i % 2 ? leafMat2 : leafMat);
-    cone.position.y = t.y; cone.castShadow = true;
+    const cone = new THREE.Mesh(
+      new THREE.ConeGeometry(t.r * (0.92 + rng() * 0.16), t.h, 10),
+      i % 2 ? leafMat2 : leafMat,
+    );
+    cone.position.set((rng() - 0.5) * 0.05, t.y, (rng() - 0.5) * 0.05);
+    cone.castShadow = true;
     g.add(cone);
   });
+  const leader = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.03, 0.22, 6), trunkMat);
+  leader.position.y = 1.66;
+  g.add(leader);
   g.rotation.y = rng() * Math.PI * 2;
   const s = 0.85 + rng() * 0.35;
   g.scale.setScalar(s);
@@ -582,6 +691,14 @@ function buildRock(rng) {
   const small = new THREE.Mesh(new THREE.DodecahedronGeometry(0.18, 0), MATS.rock);
   small.position.set(0.26, 0.1, -0.18); small.scale.y = 0.7; small.castShadow = true;
   g.add(small);
+  // M5: moss cap — a flattened scrub-green patch on the outcrop so
+  // rock reads as hillside stone, not a grey primitive.
+  const moss = new THREE.Mesh(new THREE.IcosahedronGeometry(0.2, 0), MATS.scrub);
+  moss.position.set(-0.06, 0.44, 0.05); moss.scale.set(1, 0.35, 1);
+  g.add(moss);
+  const shard = new THREE.Mesh(new THREE.DodecahedronGeometry(0.11, 0), MATS.rock);
+  shard.position.set(-0.28, 0.06, 0.2); shard.scale.y = 0.6; shard.castShadow = true;
+  g.add(shard);
   return g;
 }
 function buildCabin(charred = false) {
@@ -604,10 +721,36 @@ function buildCabin(charred = false) {
     const win = new THREE.Mesh(new THREE.PlaneGeometry(0.12, 0.14), winMat);
     win.position.set(sx, 0.24, 0.265);
     g.add(win);
+    // M5: window cross-frames so lit windows read as cabin windows,
+    // not glowing rectangles.
+    const frameMat = charred ? MATS.charred : MATS.wood;
+    const fv = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.15, 0.012), frameMat);
+    fv.position.set(sx, 0.24, 0.272);
+    g.add(fv);
+    const fh = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.018, 0.012), frameMat);
+    fh.position.set(sx, 0.24, 0.272);
+    g.add(fh);
   }
   const door = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 0.26), charred ? MATS.charred : MATS.wood);
   door.position.set(0, 0.16, 0.265);
   g.add(door);
+  if (!charred) {
+    // M5: porch posts + woodpile — the cabin is a home, not a box.
+    for (const sx of [-0.26, 0.26]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.34, 6), MATS.wood);
+      post.position.set(sx, 0.17, 0.36); post.castShadow = true;
+      g.add(post);
+    }
+    const porchRoof = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.03, 0.22), MATS.cabinRoof);
+    porchRoof.position.set(0, 0.36, 0.32); porchRoof.rotation.x = 0.18; porchRoof.castShadow = true;
+    g.add(porchRoof);
+    for (let i = 0; i < 3; i++) {
+      const log = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.3, 7), MATS.trunk);
+      log.rotation.z = Math.PI / 2;
+      log.position.set(-0.42, 0.05 + (i === 2 ? 0.08 : 0), -0.05 + (i % 2) * 0.1);
+      g.add(log);
+    }
+  }
   return g;
 }
 function buildTanker() {
@@ -640,8 +783,16 @@ function buildFlames() {
   const inner = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.55, 8), MATS.flameInner);
   inner.position.y = 0.34;
   g.add(inner);
+  // M5: white-hot core — the hottest part of the flame, and the one
+  // element bright enough to bloom hard.
+  const core = new THREE.Mesh(
+    new THREE.ConeGeometry(0.08, 0.3, 7),
+    new THREE.MeshStandardMaterial({ color: 0xfff2d8, emissive: 0xffd9a0, emissiveIntensity: 3.2, transparent: true, opacity: 0.95 }),
+  );
+  core.position.y = 0.24;
+  g.add(core);
   g.visible = false;
-  return { group: g, outer, inner };
+  return { group: g, outer, inner, core };
 }
 function buildLookout() {
   const g = new THREE.Group();
@@ -654,9 +805,35 @@ function buildLookout() {
     leg.castShadow = true;
     g.add(leg);
   }
+  // M5: cross-bracing between the legs — a real tower silhouette.
+  for (const [ry, rz] of [[0, 0.42], [0, -0.42]]) {
+    const brace = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.9, 6), legMat);
+    brace.position.set(0, 1.5, rz);
+    brace.rotation.z = 0.62;
+    brace.castShadow = true;
+    g.add(brace);
+    const brace2 = brace.clone();
+    brace2.rotation.z = -0.62;
+    g.add(brace2);
+  }
   const cab = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.7, 1.1), MATS.cabinWall);
   cab.position.y = 2.9; cab.castShadow = true;
   g.add(cab);
+  // M5: catwalk railing around the cab.
+  const railMat = MATS.wood;
+  for (const [x, z, w, d] of [[0, 0.68, 1.45, 0.05], [0, -0.68, 1.45, 0.05], [0.68, 0, 0.05, 1.45], [-0.68, 0, 0.05, 1.45]]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(w, 0.05, d), railMat);
+    rail.position.set(x, 3.05, z);
+    g.add(rail);
+  }
+  for (const [x, z] of [[-0.68, -0.68], [0.68, -0.68], [-0.68, 0.68], [0.68, 0.68], [0, -0.68], [0, 0.68], [-0.68, 0], [0.68, 0]]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.42, 0.045), railMat);
+    post.position.set(x, 2.85, z);
+    g.add(post);
+  }
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.07, 1.5), railMat);
+  deck.position.y = 2.62; deck.castShadow = true;
+  g.add(deck);
   const roof = new THREE.Mesh(new THREE.ConeGeometry(0.95, 0.5, 4), MATS.cabinRoof);
   roof.rotation.y = Math.PI / 4;
   roof.position.y = 3.5; roof.castShadow = true;
@@ -738,6 +915,7 @@ function buildHillsideView(board) {
     cabin: new THREE.MeshStandardMaterial({ map: dirtTex, roughness: 1 }),
     tanker: new THREE.MeshStandardMaterial({ map: rockGroundTex, roughness: 1 }),
   };
+  for (const m of Object.values(groundMats)) m.envMapIntensity = 0.25; // M5: ground stays matte
   const wetMats = {};
   const burntMats = {};
   const cutMats = {};
@@ -859,6 +1037,28 @@ function buildHillsideView(board) {
   lookout = buildLookout();
   lookout.group.position.set(-board.cols / 2 - 2.2, 0.8, -board.rows / 2 - 0.6);
   boardGroup.add(lookout.group);
+
+  // M5 layered foreground/background: tall framing pines at the two
+  // south corners (between camera and board, at the frame edges) and
+  // a dark silhouette row along the north shoulder behind the board,
+  // so the hillside sits in a forest instead of on a disc.
+  const frameRng = mulberry32(board.id * 97 + 5);
+  for (const sx of [-1, 1]) {
+    const fg = buildPine(frameRng);
+    fg.scale.setScalar(2.1);
+    fg.position.set(sx * (board.cols / 2 + 1.6), 0.2, board.rows / 2 + 1.4);
+    boardGroup.add(fg);
+  }
+  for (let i = 0; i < 7; i++) {
+    const bg = buildPine(frameRng);
+    bg.scale.setScalar(1.5 + frameRng() * 0.7);
+    bg.position.set(
+      -board.cols / 2 + (i / 6) * board.cols + (frameRng() - 0.5),
+      1.4 + frameRng() * 0.5,
+      -board.rows / 2 - 2.4 - frameRng() * 1.2,
+    );
+    boardGroup.add(bg);
+  }
 
   scene.add(boardGroup);
   syncCellVisuals();
@@ -1632,6 +1832,18 @@ function loop(now) {
   lastNow = now;
   fpsSamples.push(1 / Math.max(rawDt, 0.0001));
   if (fpsSamples.length > 60) fpsSamples.shift();
+  // M5 adaptive quality: bloom is a luxury. If the frame rate stays
+  // low (software rendering, weak GPU), drop the composer and cap
+  // the pixel ratio so the game stays playable instead of pretty-
+  // but-stuck. One-way per session; the plain renderer carries on.
+  if (composer && fpsSamples.length >= 60) {
+    const avgFps = fpsSamples.reduce((a, b) => a + b, 0) / fpsSamples.length;
+    if (avgFps < 20) {
+      composer = null;
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    }
+  }
   if (state.hitStopUntil && now > state.hitStopUntil) {
     state.timeScale = 1;
     state.hitStopUntil = 0;
@@ -1861,7 +2073,8 @@ function loop(now) {
     camera.lookAt(camTarget);
   }
 
-  if (renderer && scene && camera) renderer.render(scene, camera);
+  if (composer) composer.render();
+  else if (renderer && scene && camera) renderer.render(scene, camera);
 }
 
 // ------------------------------------------------------------------ boot
