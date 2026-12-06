@@ -1,4 +1,4 @@
-// Emberline v0.5.0 — Three.js presentation layer (M5 PEAK graphics pass).
+// Emberline v1.0.0 — Three.js presentation layer (M5 PEAK graphics pass; M6 release).
 // Pure sim lives in physics.js (no DOM, no Three.js). This file owns
 // rendering, input, audio, game feel and the screen stack.
 //

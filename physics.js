@@ -1,4 +1,4 @@
-// Emberline v0.4.0 — pure simulation core (no DOM, no Three.js).
+// Emberline v1.0.0 — pure simulation core (no DOM, no Three.js).
 //
 // A 3D turn-based wildfire-containment puzzle. The ONE verb: ACT.
 // Each turn the player performs ONE action — CUT a flammable cell
@@ -62,7 +62,7 @@
 // be. A one-strategy bot (cut-only / douse-only / wind-blind) must
 // fail late hillsides — proven on a synthetic board in the tests.
 
-export const VERSION = '0.5.0';
+export const VERSION = '1.0.0';
 export const SAVE_KEY = 'emberline-save-v1';
 
 export const TOOLS = ['cut', 'douse'];
