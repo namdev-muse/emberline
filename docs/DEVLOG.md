@@ -1,5 +1,17 @@
 # Emberline — devlog
 
+## v0.2.0 — M2 hillside craft (2026-12-06, local build)
+
+Twelve hillsides now: the three M1 teaching hillsides are unchanged (maps, pars 4/5/6 and scores 1920/1930/2360 all preserved), and nine new hand-crafted hillsides carry the curve to par 15 — *Saddleback Draw* (7, one wide pine saddle, creek north wall, tanker in the north field), *Village Edge* (8, six south cabins + a scrub draw east), *Two Rows of Windows* (9, cabin rows north and south), *Vane Hollow* (10, cabins on three sides), *Creek Bend* (11, creek bend + tanker in the rocks), *Tanker Track* (12, tanker at the west wall, scrub draw east), *Seven Chimneys* (13, pine crowns burning in the pocket), *Lookout Ring* (14, creek down the west wall) and *Last Ridge* (15, cabins ring the pocket on all four sides). Pars rise by exactly 1 per hillside (4 → 15, no cliff), budgets stay at par+5, and every hillside starts uncontained with the depth systems still cold (calm air, sealed tank — M4 owns wind/water). The new layouts plant the M4 seeds: creek bends and water walls, tanker nooks, cabin rows on every side, and the lookout vane named in the hillside hints.
+
+**Solver note (exact, no sim-rule change):** IDA* now starts its deepening at an admissible lower bound — the maximum number of vertex-disjoint fuel paths from burning cells to cabin cells (Dinic max-flow). Every cabin path must be blocked or the cabin ignites in the forward spread, fire traverses any fuel chain, and one action acts on one cell, so the bound never overestimates. On hillsides whose every fire path leads to a distinct cabin the bound is tight and par certification is near-instant even at par 15 (the previous plain IDA* needed ~30s at par 8 and hit its node cap at par 9). Hillsides 1–3 certify exactly as before (H3 still takes ~27s — it has one cabin and an open clearing, so the bound is weak there).
+
+**Honest notes:**
+
+- Cabin counts on hillsides 5–12 equal their pars (8–15 cabins): each cabin is the target of one fire path, which is what makes the lower bound tight and the pars certifiable. A twin-pocket par-8 design with a single cabin hit the solver's node cap (~92s, no certificate), so the low-cabin variety of the early hillsides (0/0/1/0) gives way to cabin rows and rings on the late ones. The cabins are the stakes the player protects, and M4's wind/water systems will make those rows matter more, not less.
+- Scores at par grow with cabin counts (500 per cabin): 1920 / 1930 / 2360 / 2020 / 5570 / 6080 / 6400 / 6800 / 7310 / 7810 / 8300 / 8750.
+- No live FUN playtest of the new hillsides yet — that is the milestone run's job after deployment. This v0.2.0 tree is local only.
+
 ## v0.1.0 — M1 core (2026-12-06, local build)
 
 The core verb ships: one action per turn — **cut** a flammable cell into a firebreak, or **douse** a cell (extinguish it, or wet it so it resists ignition) — then the fire spreads one deterministic step. Win by containment: forward-simulation proves no burning cell can ignite anything new and no cabin can catch, inside the turn budget (win is checked before the budget fail, so containing on the last turn still wins). Lose when a cabin ignites or the budget runs out with the fire still free.
