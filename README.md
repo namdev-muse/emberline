@@ -2,7 +2,7 @@
 
 A 3D turn-based wildfire-containment puzzle built with Three.js. One dusk pine-forest hillside, one blaze on the move, one crew with a saw and a water tank. Cut firebreaks, douse spot fires, and contain the fire before it takes the cabins. Reading the hillside is the skill.
 
-**Status: v0.2.0 — M2 hillside craft** (12 hillsides, solver pars 4 → 15 strictly increasing by 1, budgets par+5; ranks S ≤ par+1 / A ≤ par+4. The two depth systems — wind schedule + ember jumps, and the water-tank economy — are sim-complete and unit-tested but **locked in the UI** behind "?" chips that name their locks; all 12 hillsides still run in calm air with a sealed tank so the core verb is taught clean, with wind vanes, tanker nooks, creek bends and cabin rows planted as seeds for M4. A synthetic late-style board in the smoke tests proves one-strategy play (cut-only / douse-only / wind-blind) cannot clear once the systems are live.) Local play: `npm run serve` (port 8958), then open the printed URL.
+**Status: v0.3.0 — M3 feel & juice** (12 hillsides, solver pars 4 → 15 strictly increasing by 1, budgets par+5; ranks S ≤ par+1 / A ≤ par+4. Every event now fires a full feedback bundle — cut / douse / wet / refill / named denials with a red X at the refused cell / per-cell ignition bursts / ember jumps / cabin lost / burnt-out / containment / fail / restart — with scorched ground darkening toward ignition in the world, a cursor beam + coordinate readout, a brass wind compass, a water-tank gauge, and generative music that lifts with containment and pulses when a cabin is threatened. The two depth systems — wind schedule + ember jumps, and the water-tank economy — remain sim-complete and unit-tested but **locked in the UI** behind "?" chips that name their locks; all 12 hillsides still run in calm air with a sealed tank so the core verb is taught clean. M4 unlocks them.) Local play: `npm run serve` (port 8958), then open the printed URL.
 
 ![Emberline menu — the demo crew at work behind the panels](docs/screenshots/menu-1280x720.png)
 
@@ -38,7 +38,7 @@ A 3D turn-based wildfire-containment puzzle built with Three.js. One dusk pine-f
 ## Design rules
 
 - **One verb: act.** Discrete taps only, never holds — so tap-only playtest tooling can genuinely play it.
-- **No oracle:** no suggested cut, no containment preview, no next-step hint. The HUD shows state only (turns, burning count, scorched count, cabin pips, wind/tank chips). Feedback shows where things *are* (flames, smoke, blackened ground), never where to act.
+- **No oracle:** no suggested cut, no containment preview, no next-step hint. The HUD shows state only (turns, burning count with trend, smoking count, tank gauge, cabin pips, wind compass, cursor readout). Feedback shows where things *are* (flames, smoke, ground darkening toward ignition, blackened ground), never where to act.
 - **Every denied act names its reason** (rock / water / tanker / cabin / burning / burnt / cut / wet / empty tank / full tank / off the hillside) — never silence.
 - Budgets sit at solver par + 5, so flailing spends the turns before luck can seal every gap (random-act bot: 0/50 per hillside; greedy flame-chasing, spam and pass bots lose everywhere).
 - **Depth systems seeded at M1:** wind schedule + ember jumps and the water economy are sim-complete and unit-tested (including a synthetic gate where cut-only, douse-only and wind-blind solvers all fail), locked in the UI until later milestones.

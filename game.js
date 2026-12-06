@@ -1,4 +1,4 @@
-// Emberline v0.2.0 — Three.js presentation layer (M2 hillside craft).
+// Emberline v0.3.0 — Three.js presentation layer (M3 feel & juice).
 // Pure sim lives in physics.js (no DOM, no Three.js). This file owns
 // rendering, input, audio, game feel and the screen stack.
 //
@@ -13,7 +13,7 @@ import * as THREE from 'three';
 import {
   VERSION, SAVE_KEY, HILLSIDES, hillsideById,
   createRun, startRun, act as simAct, solve, rankFor, legalActions,
-  S, idx, cellXY, windAt, isContained,
+  S, idx, cellXY, windAt, isContained, FUEL, isFuelTerrain,
   defaultSave, parseSave, serializeSave, recordBest, isHillsideUnlocked,
   FEEDBACK, clamp, mulberry32,
 } from './physics.js';
@@ -71,8 +71,14 @@ const state = {
 };
 const fxCounts = {
   cut: 0, douse: 0, wet: 0, refill: 0, denied: 0, ignition: 0,
+  ember: 0, cabinLost: 0, burntOut: 0,
   clear: 0, fail: 0, restart: 0,
 };
+let denialMarker = null; // red X flashed at a denied cell (M3)
+let denialMarkerT = 0;
+let cursorBeam = null; // vertical beam so the cursor reads above the pines (M3)
+let prevScore = 0;
+let prevBurning = 0;
 const DENIED_TEXT = {
   offboard: 'Off the hillside — that way is open slope.',
   badcell: 'Not a cell.',
@@ -168,7 +174,19 @@ const SFX = {
   // toast still names it in words.
   'denied-rock'() { noiseBurst(0.16, 0.18, 280); tone(85, 0.16, 'square', 0.14, 60); noiseBurst(0.08, 0.1, 900, 0.05); },
   'denied-offboard'() { noiseBurst(0.28, 0.08, 1400); tone(196, 0.2, 'sine', 0.05, 147); },
+  'denied-cabin'() { tone(392, 0.18, 'triangle', 0.14, 330); tone(294, 0.22, 'triangle', 0.1, null, 0.08); },
+  'denied-emptytank'() { tone(147, 0.16, 'square', 0.12, 110); noiseBurst(0.18, 0.08, 800, 0.04); },
+  'denied-burning'() { noiseBurst(0.2, 0.16, 600); tone(110, 0.18, 'sawtooth', 0.1, 80); },
+  'denied-burnt'() { noiseBurst(0.14, 0.1, 350); tone(98, 0.14, 'square', 0.08, 75); },
+  'denied-cut'() { tone(165, 0.12, 'triangle', 0.1, 130); },
+  'denied-water'() { noiseBurst(0.24, 0.1, 1600); tone(262, 0.16, 'sine', 0.07, 196); },
+  'denied-tanker'() { tone(220, 0.14, 'triangle', 0.1, 185); noiseBurst(0.1, 0.08, 500, 0.05); },
+  'denied-wet'() { noiseBurst(0.16, 0.09, 1500); },
+  'denied-tankfull'() { tone(330, 0.14, 'sine', 0.1, 392); },
   ignition() { noiseBurst(0.3, 0.18, 500); tone(98, 0.3, 'sawtooth', 0.1, 65); },
+  ember() { noiseBurst(0.22, 0.16, 1100); tone(587, 0.2, 'sine', 0.09, 880, 0.04); noiseBurst(0.3, 0.12, 500, 0.1); },
+  cabinLost() { tone(660, 0.5, 'triangle', 0.16, 440); tone(440, 0.7, 'triangle', 0.14, 220, 0.12); noiseBurst(0.5, 0.14, 400); },
+  burntOut() { noiseBurst(0.18, 0.07, 700); tone(196, 0.14, 'sine', 0.05, 147); },
   clear() { [523, 659, 784, 1046, 1318].forEach((f, i) => tone(f, 0.45, 'sine', 0.16, null, i * 0.09)); tone(392, 0.8, 'triangle', 0.12, null, 0.05); },
   fail() { tone(220, 0.6, 'sawtooth', 0.14, 60); noiseBurst(0.5, 0.1, 400); },
   restart() { noiseBurst(0.2, 0.1, 1400); tone(330, 0.14, 'sine', 0.08, 440); },
@@ -187,6 +205,23 @@ function containmentFrac() {
   if (!state.run || state.demo || state.peakBurning <= 0) return 0;
   return clamp(1 - state.run.burningCount / state.peakBurning, 0, 1);
 }
+// Danger: burning cells adjacent to standing cabins (state the
+// player can already see — the music just breathes with it).
+function dangerCount() {
+  const run = state.run;
+  if (!run || state.demo) return 0;
+  let n = 0;
+  for (const ci of run.board.cabins) {
+    if (run.state[ci] === S.BURNING || run.state[ci] === S.BURNT) continue;
+    const { x, y } = cellXY(run.board, ci);
+    for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= run.board.cols || ny >= run.board.rows) continue;
+      if (run.state[idx(run.board, nx, ny)] === S.BURNING) { n++; break; }
+    }
+  }
+  return n;
+}
 function musicTick() {
   if (!audioCtx || !musicOn) return;
   const frac = containmentFrac();
@@ -199,6 +234,7 @@ function musicTick() {
   if (frac >= 0.99 && beat % 2 === 1) {
     tone(MUSIC_SCALE[(beat + 4) % MUSIC_SCALE.length] * 3, 0.25, 'sine', 0.04);
   }
+  if (dangerCount() > 0 && beat % 2 === 0) tone(73.4, 0.5, 'sine', 0.07); // low warning pulse
   if (beat % 4 === 0) noiseBurst(0.3, 0.015, 600);
 }
 function startMusic() {
@@ -219,6 +255,8 @@ function audioInfo() {
     musicPlaying,
     lift: Math.round(frac * 4),
     voices: 1 + Math.min(2, Math.floor(frac * 3)),
+    containment: frac,
+    danger: dangerCount(),
   };
 }
 
@@ -696,12 +734,24 @@ function buildHillsideView(board) {
       stump.position.y = 0.07;
       stump.visible = false;
       cellGroup.add(stump);
+      // Scorch disc (M3): scorched fuel darkens toward ignition —
+      // opacity scales with heat so "about to catch" reads in a
+      // still frame, not only in the HUD count.
+      const scorch = new THREE.Mesh(
+        new THREE.CircleGeometry(0.46, 20),
+        new THREE.MeshBasicMaterial({ color: 0x1a0f08, transparent: true, opacity: 0, depthWrite: false }),
+      );
+      scorch.rotation.x = -Math.PI / 2;
+      scorch.position.y = 0.015;
+      scorch.renderOrder = 1;
+      scorch.visible = false;
+      cellGroup.add(scorch);
       const flames = buildFlames();
       flames.group.position.y = 0.05;
       cellGroup.add(flames.group);
       boardGroup.add(cellGroup);
       cellViews.push({
-        group: cellGroup, ground, prop, charred, stump,
+        group: cellGroup, ground, prop, charred, stump, scorch,
         flames: flames.group, flameOuter: flames.outer, flameInner: flames.inner,
         terrain, phase: rng() * Math.PI * 2,
       });
@@ -734,6 +784,29 @@ function buildHillsideView(board) {
   hoverRing.visible = false;
   boardGroup.add(hoverRing);
 
+  // Cursor beam (M3): a thin shaft of light above the ring so the
+  // selected cell reads even under tall pines and flames.
+  cursorBeam = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.045, 0.045, 1.9, 8, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0xfaf6ec, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide }),
+  );
+  cursorBeam.renderOrder = 4;
+  cursorBeam.visible = false;
+  boardGroup.add(cursorBeam);
+
+  // Denial marker (M3): red X flashed where an action was refused.
+  denialMarker = new THREE.Group();
+  const xMat = new THREE.MeshBasicMaterial({ color: 0xe0483a, transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide });
+  for (const rot of [Math.PI / 4, -Math.PI / 4]) {
+    const bar = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.11), xMat);
+    bar.rotation.x = -Math.PI / 2;
+    bar.rotation.z = rot;
+    denialMarker.add(bar);
+  }
+  denialMarker.renderOrder = 5;
+  denialMarker.visible = false;
+  boardGroup.add(denialMarker);
+
   // Lookout tower at the NW shoulder of the hillside.
   lookout = buildLookout();
   lookout.group.position.set(-board.cols / 2 - 2.2, 0.8, -board.rows / 2 - 0.6);
@@ -761,6 +834,18 @@ function syncCellVisuals() {
     if (cv.prop) cv.prop.visible = !showCharred && st !== S.CUT;
     if (cv.charred) cv.charred.visible = showCharred;
     cv.stump.visible = st === S.CUT && (t === 'pine' || t === 'scrub');
+    // Scorch disc: heat fraction toward catch (scrub 2, pine/cabin 3).
+    if (cv.scorch) {
+      const heat = st === S.FUEL ? run.timer[i] : 0;
+      if (heat > 0 && isFuelTerrain(t)) {
+        const frac = clamp(heat / Math.max(1, FUEL[t].catch), 0, 1);
+        cv.scorch.visible = true;
+        cv.scorch.material.opacity = 0.32 + frac * 0.6;
+        cv.scorch.material.color.setHex(frac >= 0.66 ? 0x3a1508 : 0x1a0f08);
+      } else {
+        cv.scorch.visible = false;
+      }
+    }
     cv.flames.visible = st === S.BURNING;
     if (st === S.BURNING) {
       fireX += cv.group.position.x;
@@ -805,25 +890,51 @@ function fireFx(kind, opts = {}) {
     const up = kind === 'clear' ? 2.0 : 1.1;
     spawnEmbers(wx, wy, wz, spec.particles, spread, up);
   }
-  if (opts.pop) showPop(opts.pop);
+  if (opts.pop) showPop(opts.pop, opts.popKind || 'info');
   playSfx(opts.sfx || spec.sfx);
 }
-function showPop(text) {
+let popSeq = 0;
+function showPop(text, kind = 'info') {
   const el = document.createElement('div');
-  el.className = 'pop';
+  el.className = `pop pop-${kind}`;
   el.textContent = text;
-  el.style.left = `${46 + Math.random() * 8}%`;
-  el.style.top = '38%';
+  // Stagger simultaneous pops (action + ignition + score) so they
+  // never stack into one unreadable blob.
+  const slot = popSeq++ % 3;
+  el.style.left = `${42 + slot * 7 + Math.random() * 3}%`;
+  el.style.top = `${33 + slot * 5}%`;
   el.style.fontSize = '1.4em';
   $('pops').appendChild(el);
   setTimeout(() => el.remove(), 950);
 }
-function showToast(text, ms = 2200) {
+function showToast(text, ms = 1800) {
   const toast = $('hud-toast');
   toast.textContent = text;
-  toast.classList.remove('hidden');
+  toast.classList.remove('hidden', 'toast-out');
   state.toastUntil = performance.now() + ms;
   $('sr-status').textContent = text;
+}
+// Cursor readout: WHERE the crew is aiming and WHAT is there —
+// pure state (terrain, heat, wet/burning), never advice.
+function cellStateText(run, x, y) {
+  if (!run || x < 0 || y < 0 || x >= run.board.cols || y >= run.board.rows) return 'open slope';
+  const i = idx(run.board, x, y);
+  const t = run.board.terrain[i];
+  const st = run.state[i];
+  const name = { pine: 'Pine', scrub: 'Scrub', rock: 'Rock', water: 'Water', cabin: 'Cabin', tanker: 'Tanker' }[t] || t;
+  if (st === S.BURNING) return `${name} — burning`;
+  if (st === S.BURNT) return `${name} — burnt`;
+  if (st === S.CUT) return 'Firebreak';
+  if (st === S.WET) return `${name} — wet (${run.timer[i]} turn${run.timer[i] === 1 ? '' : 's'} left)`;
+  if (st === S.FUEL && run.timer[i] > 0 && isFuelTerrain(t)) return `${name} — smoking ${run.timer[i]}/${FUEL[t].catch}`;
+  return name;
+}
+function cursorReadoutText() {
+  const run = state.run;
+  if (!run || state.demo) return '';
+  const cell = hoverCell || state.cursor;
+  const col = String.fromCharCode(65 + cell.x);
+  return `Cursor ${col}${cell.y + 1} · ${cellStateText(run, cell.x, cell.y)} · ${state.tool === 'cut' ? 'CUT' : 'DOUSE'} ready`;
 }
 function feelInfo() {
   return {
@@ -836,9 +947,14 @@ function feelInfo() {
     shakeSetting: (settings.shake ?? 100) / 100,
     flashEnabled: settings.flash !== false,
     flames: cellViews.filter((c) => c.flames.visible).length,
+    scorchedVisible: cellViews.filter((c) => c.scorch && c.scorch.visible).length,
     cursor: { ...state.cursor },
+    cursorReadout: cursorReadoutText(),
     tool: state.tool,
     lastDenied: state.lastDenied,
+    denialMarkerVisible: !!(denialMarker && denialMarker.visible),
+    wind: state.run ? windAt(state.run.board, state.run.turn + 1) : null,
+    danger: dangerCount(),
     toastVisible: !$('hud-toast').classList.contains('hidden'),
     flagPhase: state.flagPhase,
     flagSway: lookout ? lookout.flag.rotation.y : 0,
@@ -938,6 +1054,8 @@ function startHillsideById(id) {
   state.autopilot = false;
   state.autoIndex = 0;
   state.peakBurning = run.burningCount;
+  prevScore = run.score;
+  prevBurning = run.burningCount;
   state.containedFlare = 0;
   state.cursor = { x: Math.floor(run.board.cols / 2), y: Math.floor(run.board.rows / 2) };
   buildHillsideView(run.board);
@@ -1020,8 +1138,17 @@ function doAct(tool, x, y) {
   const ok = simAct(run, tool, x, y);
   if (!ok) {
     state.lastDenied = run.deniedReason;
-    fireFx('denied', { sfx: `denied-${run.deniedReason}`, cell: (typeof x === 'number' && typeof y === 'number' && x >= 0 && y >= 0 && x < run.board.cols && y < run.board.rows) ? { x, y } : null });
-    showToast(deniedText(tool, run.deniedReason), 1600);
+    const cellOk = typeof x === 'number' && typeof y === 'number' && x >= 0 && y >= 0 && x < run.board.cols && y < run.board.rows;
+    fireFx('denied', { sfx: `denied-${run.deniedReason}`, cell: cellOk ? { x, y } : null, pop: deniedText(tool, run.deniedReason), popKind: 'bad' });
+    // Red X at the refused cell + a short named toast (M3: the
+    // toast no longer lingers — 1.4s, cleared by the next act).
+    if (cellOk && denialMarker) {
+      const { wx, wz, wy } = cellToWorld(run.board, x, y);
+      denialMarker.position.set(wx, wy + 0.06, wz);
+      denialMarker.visible = true;
+      denialMarkerT = 0.7;
+    }
+    showToast(deniedText(tool, run.deniedReason), 1400);
     updateHud();
     return false;
   }
@@ -1034,14 +1161,40 @@ function doAct(tool, x, y) {
   const ev = run.lastEvent;
   syncCellVisuals();
   if (ev) {
-    if (ev.kind === 'cut') fireFx('cut', { cell: { x, y } });
-    else if (ev.kind === 'douse') fireFx('douse', { cell: { x, y }, pop: 'Out!' });
-    else if (ev.kind === 'wet') fireFx('wet', { cell: { x, y } });
-    else if (ev.kind === 'refill') fireFx('refill', { cell: { x, y }, pop: 'Tank full' });
+    if (ev.kind === 'cut') fireFx('cut', { cell: { x, y }, pop: 'Firebreak', popKind: 'good' });
+    else if (ev.kind === 'douse') fireFx('douse', { cell: { x, y }, pop: 'Out!', popKind: 'good' });
+    else if (ev.kind === 'wet') fireFx('wet', { cell: { x, y }, pop: 'Wet ground', popKind: 'good' });
+    else if (ev.kind === 'refill') fireFx('refill', { cell: { x, y }, pop: 'Tank full', popKind: 'good' });
+    // Ember jumps first (they caused the ignitions), then one burst
+    // per ignited cell so the spread reads cell by cell.
+    if (ev.emberJumps && ev.emberJumps.length > 0) {
+      fireFx('ember', { cell: ev.emberJumps[0], pop: ev.emberJumps.length > 1 ? `${ev.emberJumps.length} ember jumps!` : 'Ember jump!', popKind: 'bad' });
+      for (const c of ev.emberJumps.slice(1, 4)) {
+        const { wx, wz, wy } = cellToWorld(run.board, c.x, c.y);
+        spawnEmbers(wx, wy, wz, 10, 0.3, 1.4);
+      }
+    }
     if (ev.ignited && ev.ignited.length > 0) {
-      fireFx('ignition', { cell: ev.ignited[0], pop: ev.ignited.length > 1 ? `${ev.ignited.length} ignited!` : 'Ignition!' });
+      const cabinHit = ev.ignited.find((c) => run.board.terrain[idx(run.board, c.x, c.y)] === 'cabin');
+      if (cabinHit) {
+        fireFx('cabinLost', { cell: cabinHit, pop: 'Cabin lost!', popKind: 'bad' });
+      } else {
+        fireFx('ignition', { cell: ev.ignited[0], pop: ev.ignited.length > 1 ? `${ev.ignited.length} ignited!` : 'Ignition!', popKind: 'bad' });
+      }
+      for (const c of ev.ignited.slice(1, 5)) {
+        const { wx, wz, wy } = cellToWorld(run.board, c.x, c.y);
+        spawnEmbers(wx, wy, wz, 12, 0.35, 1.2);
+      }
+    }
+    if (ev.burntOut && ev.burntOut.length > 0) {
+      fireFx('burntOut', { cell: ev.burntOut[0] });
     }
   }
+  // Score delta pop (state, not advice): the crew sees the number move.
+  const delta = run.score - prevScore;
+  if (delta !== 0 && run.phase === 'playing') showPop(`${delta > 0 ? '+' : ''}${delta}`, delta > 0 ? 'good' : 'bad');
+  prevScore = run.score;
+  prevBurning = run.burningCount;
   updateHud();
   if (run.phase !== 'playing') onRunEnd();
   return true;
@@ -1075,8 +1228,38 @@ function updateHud() {
     fill.style.width = `${pct}%`;
     fill.classList.toggle('low', turnsLeft <= 3 && run.phase === 'playing');
   }
-  $('hud-burning-count').textContent = String(run.burningCount);
+  const trend = run.burningCount > prevBurning ? ' ▲' : run.burningCount < prevBurning ? ' ▼' : '';
+  $('hud-burning-count').textContent = `${run.burningCount}${trend}`;
+  const smokingEl = $('hud-smoking-count');
+  if (smokingEl) smokingEl.textContent = String(run.hotCount);
   $('hud-cabins-count').textContent = `${run.cabinsStanding}/${run.board.cabins.length}`;
+  // Water tank gauge (M3): fill + count, sealed state named when locked.
+  const waterFill = $('hud-water-fill');
+  const waterCount = $('hud-water-count');
+  if (waterFill && waterCount) {
+    if (run.board.waterEnabled) {
+      waterFill.style.width = `${Math.max(0, Math.min(100, (run.water / Math.max(1, run.board.tankCap)) * 100))}%`;
+      waterCount.textContent = `${run.water}/${run.board.tankCap}`;
+      waterFill.classList.toggle('empty', run.water <= 0);
+    } else {
+      waterFill.style.width = '100%';
+      waterCount.textContent = 'SEALED';
+      waterFill.classList.remove('empty');
+    }
+  }
+  // Wind compass (M3): needle points where the wind blows TOWARD;
+  // calm air reads CALM. State only — never advice.
+  const needle = $('compass-needle');
+  const compassLabel = $('compass-label');
+  if (needle && compassLabel) {
+    const windNow = windAt(run.board, run.turn + 1);
+    const angles = { N: 0, E: 90, S: 180, W: 270 };
+    needle.style.transform = `rotate(${windNow ? angles[windNow] : 0}deg)`;
+    needle.classList.toggle('calm', !windNow);
+    compassLabel.textContent = windNow ? `WIND ${windNow}` : 'CALM';
+  }
+  const cursorEl = $('hud-cursor');
+  if (cursorEl) cursorEl.textContent = cursorReadoutText();
   const pips = $('hud-cabins-pips');
   pips.innerHTML = '';
   run.board.cabins.forEach((ci) => {
@@ -1086,7 +1269,7 @@ function updateHud() {
     pips.appendChild(pip);
   });
   $('hud-hint').textContent = run.phase === 'playing'
-    ? `${run.burningCount} cell${run.burningCount === 1 ? '' : 's'} burning · ${run.hotCount} scorched · ${run.forestLeft} forest standing — contain it in ${turnsLeft} turn${turnsLeft === 1 ? '' : 's'}.`
+    ? `${run.burningCount} cell${run.burningCount === 1 ? '' : 's'} burning · ${run.hotCount} smoking (dark ground = about to catch) · ${run.forestLeft} forest standing — contain it in ${turnsLeft} turn${turnsLeft === 1 ? '' : 's'}.`
     : '';
   // Depth-system chips: locked at M1 (calm air, sealed tank).
   const wChip = $('chip-wind');
@@ -1312,8 +1495,11 @@ function info() {
     tool: state.tool,
     cursor: { ...state.cursor },
     wind: windAt(run.board, run.turn + 1),
+    emberEvery: run.board.emberEvery,
     water: run.water,
+    tankCap: run.board.tankCap,
     waterEnabled: run.board.waterEnabled,
+    lastEvent: run.lastEvent,
     contained: run.phase === 'playing' ? isContained(run.board, run.state, run.timer, run.turn) : run.phase === 'won',
     layout: { W, H, portrait: H > W },
   };
@@ -1411,6 +1597,8 @@ function loop(now) {
     state.runTime += dt;
     if (state.run) state.run.time = state.runTime;
     updateHudTimeOnly();
+    const cursorEl = $('hud-cursor');
+    if (cursorEl) cursorEl.textContent = cursorReadoutText();
   }
 
   // Demo crew: solver-route replay behind the menu.
@@ -1487,8 +1675,40 @@ function loop(now) {
       const { wx, wz, wy } = cellToWorld(state.run.board, state.cursor.x, state.cursor.y);
       cursorRing.position.set(wx, wy + 0.04, wz);
       cursorRing.visible = state.phase === 'playing';
+      if (cursorBeam) {
+        cursorBeam.position.set(wx, wy + 1.0, wz);
+        cursorBeam.visible = state.phase === 'playing';
+        cursorBeam.material.opacity = 0.28 + Math.sin(now * 0.006) * 0.1;
+      }
     } else if (cursorRing) {
       cursorRing.visible = false;
+      if (cursorBeam) cursorBeam.visible = false;
+    }
+    // Denial X fades out.
+    if (denialMarker && denialMarker.visible) {
+      denialMarkerT -= rawDt;
+      denialMarker.children.forEach((bar) => { bar.material.opacity = clamp(denialMarkerT / 0.7, 0, 1) * 0.95; });
+      if (denialMarkerT <= 0) denialMarker.visible = false;
+    }
+    // Scorched cells wisp thin smoke so "smoking" reads in motion too.
+    if (smokePool && dt > 0) {
+      const hotCells = [];
+      for (let i = 0; i < state.run.state.length; i++) {
+        if (state.run.state[i] === S.FUEL && state.run.timer[i] > 0) hotCells.push(i);
+      }
+      const wisps = Math.min(hotCells.length, 4);
+      for (let k = 0; k < wisps; k++) {
+        if (Math.random() > 0.35) continue;
+        const ci = hotCells[Math.floor(Math.random() * hotCells.length)];
+        const cv = cellViews[ci];
+        const p = smokePool.parts[smokePool.cursor];
+        smokePool.cursor = (smokePool.cursor + 1) % smokePool.parts.length;
+        p.x = cv.group.position.x + (Math.random() - 0.5) * 0.25;
+        p.y = cv.group.position.y + 0.55;
+        p.z = cv.group.position.z + (Math.random() - 0.5) * 0.25;
+        p.vx = 0.06; p.vy = 0.35 + Math.random() * 0.2; p.vz = 0;
+        p.life = 0.9 + Math.random() * 0.6;
+      }
     }
     if (hoverRing) {
       if (hoverCell && !state.demo && state.phase === 'playing') {
@@ -1501,12 +1721,19 @@ function loop(now) {
     }
   }
 
-  // Lookout flag wave + vane sway (calm air at M1).
+  // Lookout flag wave + vane: points with the wind when a schedule
+  // is live (M4), slow idle sway in calm air.
   if (lookout) {
     state.flagPhase += rawDt * 1.4;
     lookout.flag.rotation.y = Math.sin(state.flagPhase) * 0.3;
     lookout.flag.rotation.x = Math.sin(state.flagPhase * 0.7 + 1.2) * 0.08;
-    state.vaneAngle = Math.sin(now * 0.0004) * 0.4;
+    const windNow = state.run ? windAt(state.run.board, state.run.turn + 1) : null;
+    if (windNow) {
+      const target = { N: Math.PI, E: Math.PI / 2, S: 0, W: -Math.PI / 2 }[windNow] + Math.sin(now * 0.004) * 0.08;
+      state.vaneAngle += (target - state.vaneAngle) * Math.min(1, rawDt * 4);
+    } else {
+      state.vaneAngle = Math.sin(now * 0.0004) * 0.4;
+    }
     lookout.vane.rotation.y = state.vaneAngle;
   }
   if (state.containedFlare > 0) {

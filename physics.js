@@ -1,4 +1,4 @@
-// Emberline v0.2.0 — pure simulation core (no DOM, no Three.js).
+// Emberline v0.3.0 — pure simulation core (no DOM, no Three.js).
 //
 // A 3D turn-based wildfire-containment puzzle. The ONE verb: ACT.
 // Each turn the player performs ONE action — CUT a flammable cell
@@ -54,7 +54,7 @@
 // be. A one-strategy bot (cut-only / douse-only / wind-blind) must
 // fail late hillsides — proven on a synthetic board in the tests.
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 export const SAVE_KEY = 'emberline-save-v1';
 
 export const TOOLS = ['cut', 'douse'];
@@ -500,7 +500,7 @@ export function createRun(board) {
     phase: 'playing', // 'playing' | 'won' | 'lost'
     failReason: null, // 'cabin' | 'budget'
     deniedReason: null,
-    lastEvent: null, // { kind: 'cut'|'douse'|'wet'|'refill', x, y, ignited, burntOut }
+    lastEvent: null, // { kind, tool, x, y, ignited, burntOut, emberJumps, scorched, cabinLost }
     burningCount: 0,
     hotCount: 0,
     cabinsStanding: board.cabins.length,
@@ -568,6 +568,7 @@ function spreadStep(board, state, timer, turn) {
   if (!heatScratch || heatScratch.length < state.length) heatScratch = new Array(state.length).fill(0);
   const heatAdd = heatScratch;
   heatAdd.fill(0, 0, state.length);
+  const emberHits = [];
   const burningNow = [];
   for (let i = 0; i < state.length; i++) {
     if (state[i] === S.BURNING) burningNow.push(i);
@@ -592,11 +593,12 @@ function spreadStep(board, state, timer, turn) {
       const ex = x + wv.dx * 2, ey = y + wv.dy * 2;
       if (inBounds(board, ex, ey)) {
         const ei = idx(board, ex, ey);
-        if (state[ei] === S.FUEL && isFuelTerrain(terrain[ei])) heatAdd[ei] += 2;
+        if (state[ei] === S.FUEL && isFuelTerrain(terrain[ei])) { heatAdd[ei] += 2; emberHits.push(ei); }
       }
     }
   }
   const ignited = [];
+  const scorched = [];
   let cabinLost = false;
   for (let i = 0; i < state.length; i++) {
     if (state[i] === S.FUEL && heatAdd[i] > 0) {
@@ -606,6 +608,8 @@ function spreadStep(board, state, timer, turn) {
         timer[i] = FUEL[terrain[i]].burn;
         ignited.push(i);
         if (terrain[i] === 'cabin') cabinLost = true;
+      } else {
+        scorched.push(i);
       }
     }
   }
@@ -627,7 +631,7 @@ function spreadStep(board, state, timer, turn) {
       }
     }
   }
-  return { ignited, burntOut, cabinLost };
+  return { ignited, burntOut, cabinLost, emberHits, scorched };
 }
 
 // Containment: forward-simulate the spread (no player actions). The
@@ -823,6 +827,8 @@ export function act(run, tool, x, y) {
     kind, tool, x, y,
     ignited: res.ignited.map((i) => cellXY(board, i)),
     burntOut: res.burntOut.map((i) => cellXY(board, i)),
+    emberJumps: (res.emberHits || []).map((i) => cellXY(board, i)),
+    scorched: (res.scorched || []).map((i) => cellXY(board, i)),
     cabinLost: res.cabinLost,
   };
   refreshDerived(run);
@@ -1300,6 +1306,9 @@ export const FEEDBACK = {
   refill: { tier: 'small', trauma: 0.12, hitStop: 0, sfx: 'refill', particles: 12, flash: 0.05 },
   denied: { tier: 'small', trauma: 0.16, hitStop: 0, sfx: 'denied', particles: 6, flash: 0 },
   ignition: { tier: 'medium', trauma: 0.32, hitStop: 0.05, sfx: 'ignition', particles: 16, flash: 0.12 },
+  ember: { tier: 'medium', trauma: 0.36, hitStop: 0.05, sfx: 'ember', particles: 22, flash: 0.14 },
+  cabinLost: { tier: 'large', trauma: 0.8, hitStop: 0.12, sfx: 'cabinLost', particles: 50, flash: 0.3 },
+  burntOut: { tier: 'small', trauma: 0.1, hitStop: 0, sfx: 'burntOut', particles: 6, flash: 0 },
   clear: { tier: 'large', trauma: 0.85, hitStop: 0.12, sfx: 'clear', particles: 70, flash: 0.45 },
   fail: { tier: 'large', trauma: 0.75, hitStop: 0.12, sfx: 'fail', particles: 40, flash: 0.25 },
   restart: { tier: 'small', trauma: 0.12, hitStop: 0, sfx: 'restart', particles: 8, flash: 0 },

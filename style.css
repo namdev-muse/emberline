@@ -1,4 +1,4 @@
-/* Emberline v0.2.0 — fire-lookout map-table UI kit.
+/* Emberline v0.3.0 — fire-lookout map-table UI kit.
    Custom-authored for this game (user 2026-12-03, no generic
    defaults): charred-wood panels with brass corner screws, ash-white
    stencilled type, ember-orange accents, deep teal-green trims.
@@ -187,9 +187,47 @@ h1 {
 }
 .hud-turns.low { color: var(--danger); border-color: var(--danger); animation: turns-pulse 0.9s ease-in-out infinite; }
 @keyframes turns-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.06); } }
-.hud-burning, .hud-cabins { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
-.hud-burning-label, .hud-cabins-label { letter-spacing: 0.14em; font-size: 0.8em; }
+.hud-burning, .hud-cabins, .hud-smoking, .hud-water { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.hud-burning-label, .hud-cabins-label, .hud-smoking-label, .hud-water-label { letter-spacing: 0.14em; font-size: 0.8em; }
 #hud-burning-count { color: var(--ember-bright); font-weight: 800; font-variant-numeric: tabular-nums; }
+#hud-smoking-count { color: #d8a878; font-weight: 800; font-variant-numeric: tabular-nums; }
+.hud-water-bar {
+  display: inline-block; width: 64px; height: 10px; border-radius: 999px;
+  border: 2px solid var(--pine); background: rgba(10, 23, 20, 0.85);
+  overflow: hidden; vertical-align: middle;
+}
+#hud-water-fill {
+  display: block; height: 100%; width: 100%;
+  background: linear-gradient(90deg, #2a6a8a, #5ab0d8);
+  transition: width 0.18s ease;
+}
+#hud-water-fill.empty { background: linear-gradient(90deg, #b23c1a, #e0483a); }
+#hud-water-count { font-weight: 800; font-variant-numeric: tabular-nums; color: var(--ash); }
+/* Brass wind compass: needle points where the wind blows toward. */
+.compass { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); }
+.compass-rose {
+  position: relative; width: 34px; height: 34px; border-radius: 50%;
+  border: 2px solid var(--brass); background: radial-gradient(circle at 50% 40%, rgba(42, 74, 66, 0.9), rgba(10, 23, 20, 0.95));
+  box-shadow: inset 0 0 8px rgba(0,0,0,0.6);
+}
+.compass-n {
+  position: absolute; top: 1px; left: 50%; transform: translateX(-50%);
+  font-size: 9px; font-weight: 900; color: var(--brass-bright); letter-spacing: 0;
+}
+.compass-needle {
+  position: absolute; left: 50%; top: 50%; width: 3px; height: 13px;
+  margin-left: -1.5px; margin-top: -13px; border-radius: 2px;
+  background: linear-gradient(180deg, var(--ember-bright), var(--ember));
+  transform-origin: 50% 100%;
+  transition: transform 0.35s ease;
+}
+.compass-needle.calm { opacity: 0.35; }
+#compass-label { font-family: var(--display); letter-spacing: 0.12em; font-size: 0.8em; font-weight: 800; color: var(--ash); }
+.hud-cursor {
+  flex-basis: 100%; margin: 0; color: var(--brass-bright); font-size: 0.88em;
+  text-align: center; font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 3px rgba(0,0,0,0.7); min-height: 1.2em;
+}
 .cabin-pip {
   width: 14px; height: 12px; display: inline-block;
   border: 2px solid var(--pine); background: rgba(30, 58, 52, 0.6);
@@ -241,6 +279,9 @@ h1 {
   position: absolute; font-family: var(--display); font-weight: 800; color: var(--ember-bright);
   text-shadow: 0 2px 4px rgba(0,0,0,0.7); animation: pop-rise 0.9s ease-out both;
 }
+.pop-good { color: #a8e0a0; }
+.pop-bad { color: var(--danger); }
+.pop-info { color: var(--ember-bright); }
 @keyframes pop-rise { from { opacity: 1; transform: translateY(0) scale(1); } to { opacity: 0; transform: translateY(-46px) scale(1.25); } }
 
 /* ---------- settings / lists ---------- */
