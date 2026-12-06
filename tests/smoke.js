@@ -1,0 +1,374 @@
+// Emberline v0.1.0 — smoke tests for the pure sim (physics.js).
+// Run: node tests/smoke.js
+import {
+  VERSION, SAVE_KEY, TOOLS, WET_TURNS, FUEL, S, SCORE,
+  parseHillside, HILLSIDES, hillsideById, idx, windAt,
+  createRun, startRun, act, isContained, solve, rankFor,
+  cutDenial, douseDenial, legalActions,
+  defaultSave, serializeSave, parseSave, recordBest, isHillsideUnlocked,
+} from '../physics.js';
+
+let passed = 0;
+let failed = 0;
+function check(name, cond, extra) {
+  if (cond) { passed++; console.log('  PASS ' + name); }
+  else { failed++; console.error('  FAIL ' + name + (extra !== undefined ? ' — ' + extra : '')); }
+}
+
+console.log('smoke: Emberline ' + VERSION);
+check('version is 0.1.0', VERSION === '0.1.0', VERSION);
+check('save key is emberline-save-v1', SAVE_KEY === 'emberline-save-v1', SAVE_KEY);
+check('tools are cut+douse', TOOLS.join(',') === 'cut,douse', TOOLS.join(','));
+
+// --- hillside data sanity -----------------------------------------------------
+check('3 hillsides defined (M1)', HILLSIDES.length === 3);
+check('solver pars strictly increasing 4/5/6',
+  HILLSIDES.map((b) => b.parActions).join(',') === '4,5,6',
+  HILLSIDES.map((b) => b.parActions).join(','));
+check('budgets are par+5 (9/10/11)',
+  HILLSIDES.map((b) => b.budget).join(',') === '9,10,11',
+  HILLSIDES.map((b) => b.budget).join(','));
+check('M1: depth systems seeded but cold (no wind schedule, no embers, water off)',
+  HILLSIDES.every((b) => b.windSchedule === null && b.emberEvery === 0 && b.waterEnabled === false));
+check('hillside sizes 11x9 / 11x10 / 11x10',
+  HILLSIDES.map((b) => `${b.cols}x${b.rows}`).join(',') === '11x9,11x10,11x10',
+  HILLSIDES.map((b) => `${b.cols}x${b.rows}`).join(','));
+check('H1/H2 have no cabin; H3 has exactly 1',
+  HILLSIDES[0].cabins.length === 0 && HILLSIDES[1].cabins.length === 0 && HILLSIDES[2].cabins.length === 1);
+check('every hillside starts uncontained (no free win)',
+  HILLSIDES.every((b) => { const r = createRun(b); return !isContained(b, r.state, r.timer, 0); }));
+check('parPath length matches parActions on every hillside',
+  HILLSIDES.every((b) => b.parPath.length === b.parActions));
+
+// --- par certification (exact solver) + parPath replay ------------------------
+for (const board of HILLSIDES) {
+  const t0 = Date.now();
+  const sol = solve(board);
+  check(`H${board.id} solver certifies par ${board.parActions}`,
+    !!sol && sol.actions === board.parActions,
+    sol ? `got ${sol.actions}` : 'NULL');
+  console.log(`    (H${board.id} solve took ${Date.now() - t0}ms)`);
+  const run = createRun(board);
+  let ok = true;
+  for (const m of board.parPath) { if (!act(run, m.tool, m.x, m.y)) ok = false; }
+  check(`H${board.id} parPath replays to a win at par`, ok && run.phase === 'won' && run.turn === board.parActions,
+    `phase=${run.phase} turn=${run.turn}`);
+  check(`H${board.id} par replay ranks S`, rankFor(run) === 'S', rankFor(run));
+}
+check('scores at par are 1920/1930/2360', (() => {
+  const want = [1920, 1930, 2360];
+  return HILLSIDES.every((b, i) => {
+    const run = createRun(b);
+    for (const m of b.parPath) act(run, m.tool, m.x, m.y);
+    return run.score === want[i];
+  });
+})());
+check('score parts sum to total at par (H3)', (() => {
+  const run = createRun(HILLSIDES[2]);
+  for (const m of HILLSIDES[2].parPath) act(run, m.tool, m.x, m.y);
+  const p = run.scoreParts;
+  return p && p.clear + p.cabins + p.forest + p.spare === run.score
+    && p.clear === SCORE.clear && p.cabins === SCORE.cabin;
+})());
+
+// --- core sim rules -------------------------------------------------------------
+const H1 = HILLSIDES[0];
+{
+  const run = createRun(H1);
+  check('cut turns fuel into a firebreak', act(run, 'cut', 1, 1) === true
+    && run.state[idx(H1, 1, 1)] === S.CUT && run.turn === 1);
+  check('cut cell takes no heat from the fire', run.timer[idx(H1, 1, 1)] === 0);
+}
+{
+  const run = createRun(H1);
+  check('douse extinguishes a burning cell to burnt', act(run, 'douse', 3, 3) === true
+    && run.state[idx(H1, 3, 3)] === S.BURNT);
+}
+{
+  const run = createRun(H1);
+  check('douse on fuel wets it (timer WET_TURNS, then spread ticks it)',
+    act(run, 'douse', 1, 1) === true
+    && run.state[idx(H1, 1, 1)] === S.WET
+    && run.timer[idx(H1, 1, 1)] === WET_TURNS - 1,
+    `timer=${run.timer[idx(H1, 1, 1)]}`);
+  check('cutting a wet cell is legal (wet fuel -> firebreak)',
+    act(run, 'cut', 1, 1) === true && run.state[idx(H1, 1, 1)] === S.CUT);
+}
+// Spread arithmetic on a synthetic board: scrub catch 2, pine catch 3.
+{
+  const board = parseHillside({
+    id: 90, name: 'Spread Lab', hint: '', budget: 30, parActions: 0,
+    map: ['TTTTTT', 'T.*..T', 'T....T', 'TTTTTT'],
+  });
+  const run = createRun(board); // burning scrub at (2,1)
+  act(run, 'cut', 0, 0); // harmless turn-passer
+  check('one burning neighbour scorches scrub (+1 heat, no ignition yet)',
+    run.state[idx(board, 3, 1)] === S.FUEL && run.timer[idx(board, 3, 1)] === 1,
+    `timer=${run.timer[idx(board, 3, 1)]}`);
+  check('diagonal cells take no heat (4-directional spread)',
+    run.timer[idx(board, 3, 2)] === 0 && run.timer[idx(board, 1, 2)] === 0);
+  act(run, 'cut', 5, 0);
+  check('second heat ignites scrub (catch 2)',
+    run.state[idx(board, 3, 1)] === S.BURNING);
+  check('scorched heat persists (cell south of fire keeps its heat)',
+    run.timer[idx(board, 2, 2)] >= 2 || run.state[idx(board, 2, 2)] === S.BURNING);
+}
+// Burn-out / containment: fire boxed in by rock is contained even
+// while still burning (it can only burn itself out).
+{
+  const board = parseHillside({
+    id: 91, name: 'Burnout Lab', hint: '', budget: 30, parActions: 0,
+    map: ['#####', '#*^##', '#####'],
+  });
+  const run = createRun(board); // * scrub (1,1), ^ pine (2,1), all else rock
+  act(run, 'cut', 0, 0); // denied (rock) — turn not spent
+  check('all-rock board: cut on rock is denied, turn not spent',
+    run.turn === 0 && run.deniedReason === 'rock');
+  act(run, 'douse', 2, 1); // pine -> burnt, turn 1
+  check('douse extinguishes burning pine to burnt', run.state[idx(board, 2, 1)] === S.BURNT);
+  check('fire boxed in by rock is contained (win while still burning)',
+    run.phase === 'won' && run.state[idx(board, 1, 1)] === S.BURNING, run.phase);
+}
+// Wet: resists heat, dries after WET_TURNS spreads, dousing cools.
+{
+  const board = parseHillside({
+    id: 92, name: 'Wet Lab', hint: '', budget: 30, parActions: 0,
+    map: ['TTTTT', 'T.*.T', 'TTTTT'],
+  });
+  const run = createRun(board); // burning (2,1)
+  act(run, 'douse', 3, 1); // wet the east scrub
+  check('wet cell takes no heat next to fire',
+    run.state[idx(board, 3, 1)] === S.WET);
+  act(run, 'cut', 0, 0);
+  check('wet cell still wet after 2 spreads', run.state[idx(board, 3, 1)] === S.WET);
+  act(run, 'cut', 4, 0);
+  check('wet cell dries to plain fuel (heat 0) after WET_TURNS spreads',
+    run.state[idx(board, 3, 1)] === S.FUEL && run.timer[idx(board, 3, 1)] === 0,
+    `state=${run.state[idx(board, 3, 1)]} timer=${run.timer[idx(board, 3, 1)]}`);
+}
+// Dousing a scorched cell cools it (heat gone once wet dries).
+{
+  const board = parseHillside({
+    id: 93, name: 'Cool Lab', hint: '', budget: 30, parActions: 0,
+    map: ['TTTTTT', 'T.*..T', 'TTTTTT'],
+  });
+  const run = createRun(board);
+  act(run, 'cut', 0, 0); // (3,1) now scorched heat 1
+  check('setup: neighbour scorched', run.timer[idx(board, 3, 1)] === 1);
+  act(run, 'douse', 3, 1);
+  check('dousing scorched fuel wets + cools it',
+    run.state[idx(board, 3, 1)] === S.WET);
+}
+
+// --- denials (named, free, state untouched) -------------------------------------
+{
+  const run = createRun(H1);
+  const before = run.state.join(',');
+  const cases = [
+    ['cut', -1, 0, 'offboard'], ['cut', 99, 0, 'offboard'],
+    ['cut', NaN, 0, 'badcell'], ['cut', 'x', 0, 'badcell'],
+    ['burn', 1, 1, 'badtool'],
+    ['cut', 3, 2, 'rock'], ['douse', 3, 2, 'rock'],
+    ['cut', 3, 3, 'burning'],
+  ];
+  for (const [tool, x, y, want] of cases) {
+    check(`denial ${tool}(${x},${y}) -> ${want}`,
+      act(run, tool, x, y) === false && run.deniedReason === want,
+      run.deniedReason);
+  }
+  check('denials cost nothing (turn + state unchanged)',
+    run.turn === 0 && run.state.join(',') === before);
+}
+{
+  const H2 = HILLSIDES[1];
+  const run = createRun(H2);
+  check('denial cut water -> water', act(run, 'cut', 5, 8) === false && run.deniedReason === 'water', run.deniedReason);
+  check('denial douse water (economy locked) -> water', act(run, 'douse', 5, 8) === false && run.deniedReason === 'water', run.deniedReason);
+}
+{
+  const H3 = HILLSIDES[2];
+  const run = createRun(H3);
+  check('denial cut tanker -> tanker', act(run, 'cut', 9, 7) === false && run.deniedReason === 'tanker', run.deniedReason);
+  check('denial douse tanker (economy locked) -> water', act(run, 'douse', 9, 7) === false && run.deniedReason === 'water', run.deniedReason);
+  check('denial cut cabin -> cabin', act(run, 'cut', 4, 8) === false && run.deniedReason === 'cabin', run.deniedReason);
+  check('denial douse cabin -> cabin', act(run, 'douse', 4, 8) === false && run.deniedReason === 'cabin', run.deniedReason);
+}
+{
+  const run = createRun(H1);
+  act(run, 'douse', 3, 3); // burning -> burnt
+  check('denial cut burnt -> burnt', act(run, 'cut', 3, 3) === false && run.deniedReason === 'burnt', run.deniedReason);
+  check('denial douse burnt -> burnt', act(run, 'douse', 3, 3) === false && run.deniedReason === 'burnt', run.deniedReason);
+  act(run, 'cut', 1, 1);
+  check('denial cut cut -> cut', act(run, 'cut', 1, 1) === false && run.deniedReason === 'cut', run.deniedReason);
+  check('denial douse cut -> cut', act(run, 'douse', 1, 1) === false && run.deniedReason === 'cut', run.deniedReason);
+  act(run, 'douse', 2, 1);
+  check('denial douse wet -> wet', act(run, 'douse', 2, 1) === false && run.deniedReason === 'wet', run.deniedReason);
+}
+{
+  const run = createRun(H1);
+  for (const m of H1.parPath) act(run, m.tool, m.x, m.y);
+  check('denial after game over -> none', run.phase === 'won' && act(run, 'cut', 0, 0) === false && run.deniedReason === 'none');
+}
+check('cutDenial/douseDenial agree with act (legalActions non-empty at start)',
+  legalActions(H1, createRun(H1).state, 0).length > 0
+  && cutDenial(H1, createRun(H1).state, 1, 1) === null
+  && douseDenial(H1, createRun(H1).state, 0, 3, 3) === null);
+
+// --- win / lose ------------------------------------------------------------------
+{
+  // Containment on the LAST turn still wins (win checked before budget).
+  const def = { ...H1, map: undefined };
+  const board = parseHillside({
+    id: 94, name: 'Last Turn', hint: '', budget: 4, parActions: 4,
+    map: ['TTTTTTTTTTT', 'T.........T', 'T.#######.T', 'T.#*****#.T', 'T.#*****..T', 'T.#.......T', 'T.##..###.T', 'T.........T', 'TTTTTTTTTTT'],
+  });
+  const run = createRun(board);
+  for (const m of H1.parPath) act(run, m.tool, m.x, m.y);
+  check('containing on the last budget turn wins', run.phase === 'won' && run.turn === 4, run.phase);
+  void def;
+}
+{
+  const board = parseHillside({
+    id: 95, name: 'Budget Lab', hint: '', budget: 3, parActions: 4,
+    map: ['TTTTTTTTTTT', 'T.........T', 'T.#######.T', 'T.#*****#.T', 'T.#*****..T', 'T.#.......T', 'T.##..###.T', 'T.........T', 'TTTTTTTTTTT'],
+  });
+  const run = createRun(board);
+  for (const m of H1.parPath.slice(0, 3)) act(run, m.tool, m.x, m.y);
+  check('budget spent without containment loses (budget)',
+    run.phase === 'lost' && run.failReason === 'budget', `${run.phase}/${run.failReason}`);
+}
+{
+  const board = parseHillside({
+    id: 96, name: 'Cabin Lab', hint: '', budget: 10, parActions: 0,
+    map: ['TTTT', 'T*HT', 'TTTT'],
+  });
+  const run = createRun(board);
+  act(run, 'cut', 0, 0);
+  act(run, 'cut', 3, 0);
+  act(run, 'cut', 0, 2);
+  check('cabin ignition loses immediately (cabin)',
+    run.phase === 'lost' && run.failReason === 'cabin', `${run.phase}/${run.failReason} turn=${run.turn}`);
+}
+
+// --- ranks ------------------------------------------------------------------------
+check('rank thresholds S<=par+1, A<=par+4, B beyond', (() => {
+  const mk = (turn) => ({ phase: 'won', turn, board: { parActions: 4 } });
+  return rankFor(mk(4)) === 'S' && rankFor(mk(5)) === 'S' && rankFor(mk(6)) === 'A'
+    && rankFor(mk(8)) === 'A' && rankFor(mk(9)) === 'B'
+    && rankFor({ phase: 'lost', turn: 4, board: { parActions: 4 } }) === null;
+})());
+
+// --- save ---------------------------------------------------------------------------
+{
+  const save = defaultSave();
+  check('default save: unlocked 1, no bests', save.unlocked === 1 && Object.keys(save.best).length === 0);
+  const round = parseSave(serializeSave(save));
+  check('save roundtrip preserves shape', round.unlocked === 1 && round.settings.volume === 0.8);
+  check('garbage save text -> defaults', parseSave('not json{').unlocked === 1);
+  check('null save text -> defaults', parseSave(null).unlocked === 1);
+  recordBest(save, 1, { score: 1920, actions: 4, rank: 'S', won: true });
+  check('recordBest stores best + unlocks next hillside',
+    save.best[1].score === 1920 && save.unlocked === 2);
+  recordBest(save, 1, { score: 100, actions: 9, rank: 'B', won: true });
+  check('recordBest keeps the better score', save.best[1].score === 1920);
+  check('isHillsideUnlocked gates by progress',
+    isHillsideUnlocked(save, 1) && isHillsideUnlocked(save, 2) && !isHillsideUnlocked(save, 3));
+}
+
+// --- determinism ----------------------------------------------------------------------
+{
+  const a = createRun(HILLSIDES[2]);
+  const b = createRun(HILLSIDES[2]);
+  for (const m of HILLSIDES[2].parPath) { act(a, m.tool, m.x, m.y); act(b, m.tool, m.x, m.y); }
+  check('sim is deterministic (same actions -> same state)',
+    a.state.join(',') === b.state.join(',') && a.timer.join(',') === b.timer.join(',') && a.score === b.score);
+}
+
+// --- seeded systems: wind + embers + water (locked in M1 UI, live in sim) -------------
+{
+  const board = parseHillside({
+    id: 97, name: 'Wind Lab', hint: '', budget: 30, parActions: 0,
+    map: ['TTTTTT', 'T.*..T', 'TTTTTT'],
+    windSchedule: [{ fromTurn: 1, dir: 'E' }],
+  });
+  check('windAt: calm before schedule, east from turn 1',
+    windAt(board, 0) === null && windAt(board, 1) === 'E' && windAt(board, 9) === 'E');
+  const run = createRun(board);
+  act(run, 'cut', 0, 0);
+  check('wind: downwind scrub ignites in 1 turn (+2 heat)',
+    run.state[idx(board, 3, 1)] === S.BURNING);
+  check('wind: upwind cell takes no heat (+0)',
+    run.timer[idx(board, 1, 1)] === 0 && run.state[idx(board, 1, 1)] === S.FUEL);
+  check('wind: crosswind pine scorches +1',
+    run.timer[idx(board, 2, 0)] === 1, `timer=${run.timer[idx(board, 2, 0)]}`);
+}
+{
+  const board = parseHillside({
+    id: 98, name: 'Ember Lab', hint: '', budget: 30, parActions: 0,
+    map: ['TTTTTT', 'T.*#.T', 'TTTTTT'],
+    windSchedule: [{ fromTurn: 1, dir: 'E' }],
+    emberEvery: 1,
+  });
+  const run = createRun(board);
+  act(run, 'cut', 0, 0);
+  check('ember jump: +2 heat two cells downwind, over the rock',
+    run.state[idx(board, 4, 1)] === S.BURNING, `state=${run.state[idx(board, 4, 1)]}`);
+}
+{
+  const board = parseHillside({
+    id: 99, name: 'Water Lab', hint: '', budget: 30, parActions: 0,
+    map: ['TTTTTT', 'T.**.T', 'T...WT', 'TTTTTT'],
+    waterEnabled: true, tankCap: 1,
+  });
+  const run = createRun(board); // burning (2,1),(3,1); tanker (4,2)
+  check('water: run starts with a full tank', run.water === 1);
+  act(run, 'douse', 2, 1);
+  check('water: douse costs 1 water', run.water === 0);
+  check('water: empty tank denies douse (emptytank)',
+    act(run, 'douse', 3, 2) === false && run.deniedReason === 'emptytank', run.deniedReason);
+  check('water: dousing the tanker refills the tank',
+    act(run, 'douse', 4, 2) === true && run.water === 1 && run.lastEvent.kind === 'refill');
+  check('water: full tank denies refill (tankfull)',
+    act(run, 'douse', 4, 2) === false && run.deniedReason === 'tankfull', run.deniedReason);
+  check('water: cutting never costs water', (() => {
+    const r2 = createRun(board);
+    act(r2, 'cut', 1, 2);
+    return r2.water === 1;
+  })());
+}
+// Synthetic one-strategy gate: wind+embers+water live, budget tight.
+{
+  const board = parseHillside({
+    id: 100, name: 'Gate Final', hint: '', budget: 5, parActions: 5,
+    map: [
+      'TTTTTTTT',
+      'T..#...T',
+      'T.**#..T',
+      'T.**#.HT',
+      'T..#...T',
+      'T.....WT',
+      'TTTTTTTT',
+    ],
+    windSchedule: [{ fromTurn: 1, dir: 'E' }],
+    emberEvery: 2, waterEnabled: true, tankCap: 1,
+  });
+  const full = solve(board);
+  check('gate: full solver clears the late-style board at 5',
+    !!full && full.actions === 5, full ? `got ${full.actions}` : 'NULL');
+  const run = createRun(board);
+  if (full) for (const m of full.path) act(run, m.tool, m.x, m.y);
+  check('gate: full path replays to a win', run.phase === 'won', run.phase);
+  check('gate: cut-only solver cannot clear it', solve(board, { onlyCut: true }) === null);
+  check('gate: douse-only solver cannot clear it', solve(board, { onlyDouse: true }) === null);
+  const blind = solve(board, { ignoreWind: true });
+  check('gate: wind-blind solver finds a calm-air plan', !!blind);
+  if (blind) {
+    const r2 = createRun(board);
+    for (const m of blind.path) act(r2, m.tool, m.x, m.y);
+    check('gate: wind-blind plan fails under real wind (cabin burns)',
+      r2.phase === 'lost' && r2.failReason === 'cabin', `${r2.phase}/${r2.failReason}`);
+  }
+}
+
+console.log(`\nsmoke: ${passed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);

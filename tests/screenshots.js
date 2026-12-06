@@ -1,0 +1,205 @@
+// Emberline v0.1.0 — size sweep screenshots.
+// Serves the game dir over local HTTP and captures the menu +
+// gameplay at 1280x720, 2560x1080 and 1080x2340 (portrait), plus
+// hillsides 2 and 3 and a fail state at 1280x720 (active-play
+// evidence across the M1 curve).
+// Inspect every shot by eye: no clipped or overlapping elements,
+// no cut-off text, HUD fits. The 1280x720 menu + gameplay shots are
+// also copied to docs/screenshots/ for the README.
+//
+// Run: node tests/screenshots.js (Chromium headless shell by default;
+// PW_BROWSER=firefox for Firefox).
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import { execFile } from 'node:child_process';
+
+const GAME_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SHOTS_DIR = path.join(os.tmpdir(), 'emberline-size-sweep');
+// Same offline discipline as render-check.js: fulfil the pinned
+// Three.js import-map URL from a local curl cache.
+const THREE_URL = 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+const THREE_CACHE = path.join(os.tmpdir(), 'emberline-three-0.160.0.module.js');
+const THREE_CACHE_FALLBACKS = [
+  path.join(os.tmpdir(), 'knight-vigil-three-0.160.0.module.js'),
+  path.join(os.tmpdir(), 'cinder-reef-three-0.160.0.module.js'),
+  path.join(os.tmpdir(), 'tidebound-foundry-three-0.160.0.module.js'),
+];
+async function fetchThreeModule() {
+  for (const candidate of [THREE_CACHE, ...THREE_CACHE_FALLBACKS]) {
+    try {
+      const st = fs.statSync(candidate);
+      if (st.size > 100000) return candidate;
+    } catch { /* not cached yet */ }
+  }
+  await new Promise((resolve, reject) => {
+    execFile('curl', ['-s', '-o', THREE_CACHE, THREE_URL], (err) => (err ? reject(err) : resolve()));
+  });
+  const st = fs.statSync(THREE_CACHE);
+  if (st.size < 100000) throw new Error('downloaded Three.js module is unexpectedly small');
+  return THREE_CACHE;
+}
+async function routeThree(page, cached) {
+  await page.route(THREE_URL, (route) => route.fulfill({ path: cached, contentType: 'text/javascript' }));
+}
+const DOCS_DIR = path.join(GAME_DIR, 'docs', 'screenshots');
+const SIZES = [
+  { name: '1280x720', width: 1280, height: 720, deviceScaleFactor: 1 },
+  { name: '2560x1080', width: 2560, height: 1080, deviceScaleFactor: 0.5 },
+  { name: '1080x2340', width: 1080, height: 2340, deviceScaleFactor: 0.5 },
+];
+
+const MIME = {
+  '.html': 'text/html',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.svg': 'image/svg+xml',
+  '.json': 'application/json',
+};
+function findHeadlessShell() {
+  const base = path.join(os.homedir(), '.cache', 'ms-playwright');
+  try {
+    for (const entry of fs.readdirSync(base)) {
+      const candidate = path.join(base, entry, 'chrome-headless-shell-linux64', 'chrome-headless-shell');
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  } catch { /* cache dir missing */ }
+  return null;
+}
+function loadPlaywright() {
+  const require = createRequire(import.meta.url);
+  const candidates = [
+    '../node_modules/playwright-core',
+    '../../knight-vigil/node_modules/playwright-core',
+    '../../neon-surge/node_modules/playwright-core',
+  ];
+  for (const c of candidates) {
+    try { return require(fileURLToPath(new URL(c, import.meta.url))); } catch { /* try next */ }
+  }
+  throw new Error('playwright-core not found (looked in emberline, knight-vigil and neon-surge node_modules)');
+}
+
+// CDP capture: composited page incl. DOM, no font/network wait
+// (page.screenshot stalls under swiftshader; canvas toDataURL is
+// black without preserveDrawingBuffer).
+async function snap(page, file) {
+  try {
+    const cdp = await page.context().newCDPSession(page);
+    const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
+    fs.writeFileSync(file, Buffer.from(data, 'base64'));
+    return;
+  } catch (err) {
+    console.log(`  (CDP capture failed for ${path.basename(file)} — falling back to page.screenshot)`);
+  }
+  await page.screenshot({ timeout: 300000, path: file });
+}
+
+const server = http.createServer((req, res) => {
+  const urlPath = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+  const file = path.join(GAME_DIR, urlPath === '/' ? 'index.html' : urlPath);
+  if (!file.startsWith(GAME_DIR) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+    res.writeHead(404); res.end('not found'); return;
+  }
+  res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream' });
+  fs.createReadStream(file).pipe(res);
+});
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+const port = server.address().port;
+
+const { chromium, firefox } = loadPlaywright();
+const PW_BROWSER = process.env.PW_BROWSER || 'chromium';
+const errors = [];
+let browser;
+try {
+  const cachedThree = await fetchThreeModule();
+  if (PW_BROWSER === 'firefox') {
+    browser = await firefox.launch({ args: ['--no-sandbox'] });
+  } else {
+    const executablePath = findHeadlessShell();
+    browser = await chromium.launch({
+      ...(executablePath ? { executablePath } : {}),
+      args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'],
+    });
+  }
+  fs.mkdirSync(SHOTS_DIR, { recursive: true });
+  fs.mkdirSync(DOCS_DIR, { recursive: true });
+
+  for (const size of SIZES) {
+    const context = await browser.newContext({
+      viewport: { width: size.width, height: size.height },
+      deviceScaleFactor: size.deviceScaleFactor,
+      timezoneId: 'Asia/Bangkok',
+    });
+    const page = await context.newPage();
+    await routeThree(page, cachedThree);
+    page.on('console', (msg) => { if (msg.type() === 'error') errors.push(`console: ${msg.text()}`); });
+    page.on('pageerror', (err) => errors.push(`pageerror: ${String(err)}`));
+    await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded', timeout: 90000 });
+    await page.waitForFunction(() => window.__ember, null, { timeout: 30000 });
+    await page.waitForTimeout(2500);
+    await snap(page, path.join(SHOTS_DIR, `menu-${size.name}.png`));
+    console.log(`  menu-${size.name}.png`);
+
+    // Gameplay: hillside 1 after two solver-route acts (a cut + a douse
+    // on the ground, fire mid-spread).
+    await page.evaluate(() => {
+      window.__ember.startHillside(1);
+      const sol = window.__ember.solution(1);
+      window.__ember.act(sol.path[0].tool, sol.path[0].x, sol.path[0].y);
+      window.__ember.act(sol.path[1].tool, sol.path[1].x, sol.path[1].y);
+    });
+    await page.waitForTimeout(1500);
+    await snap(page, path.join(SHOTS_DIR, `gameplay-${size.name}.png`));
+    console.log(`  gameplay-${size.name}.png`);
+
+    if (size.name === '1280x720') {
+      await page.evaluate(() => {
+        window.__ember.startHillside(2);
+        const sol = window.__ember.solution(2);
+        window.__ember.act(sol.path[0].tool, sol.path[0].x, sol.path[0].y);
+        window.__ember.act(sol.path[1].tool, sol.path[1].x, sol.path[1].y);
+      });
+      await page.waitForTimeout(1500);
+      await snap(page, path.join(SHOTS_DIR, 'hillside2-1280x720.png'));
+      console.log('  hillside2-1280x720.png');
+
+      await page.evaluate(() => {
+        window.__ember.startHillside(3);
+        const sol = window.__ember.solution(3);
+        window.__ember.act(sol.path[0].tool, sol.path[0].x, sol.path[0].y);
+        window.__ember.act(sol.path[1].tool, sol.path[1].x, sol.path[1].y);
+      });
+      await page.waitForTimeout(1500);
+      await snap(page, path.join(SHOTS_DIR, 'hillside3-1280x720.png'));
+      console.log('  hillside3-1280x720.png');
+
+      // Fail state: waste the whole budget cutting far corners.
+      await page.evaluate(() => {
+        window.__ember.startHillside(1);
+        const far = [[0, 0], [1, 0], [2, 0], [3, 0], [4, 0], [5, 0], [6, 0], [7, 0], [8, 0], [9, 0]];
+        for (const [x, y] of far) { if (window.__ember.state.phase !== 'playing') break; window.__ember.act('cut', x, y); }
+      });
+      await page.waitForFunction(() => window.__ember.state.phase === 'gameover', null, { timeout: 15000 });
+      await page.waitForTimeout(1200);
+      await snap(page, path.join(SHOTS_DIR, 'fail-1280x720.png'));
+      console.log('  fail-1280x720.png');
+    }
+    await context.close();
+  }
+
+  for (const name of ['menu-1280x720.png', 'gameplay-1280x720.png']) {
+    fs.copyFileSync(path.join(SHOTS_DIR, name), path.join(DOCS_DIR, name));
+  }
+  if (errors.length) {
+    console.error(`size-sweep: FAIL — ${errors.length} console/page errors: ${errors.slice(0, 5).join(' | ')}`);
+    process.exitCode = 1;
+  } else {
+    console.log(`size-sweep: PASS — shots in ${SHOTS_DIR} — INSPECT BY EYE at all 3 sizes (no clipped/overlapping elements)`);
+  }
+} finally {
+  if (browser) await browser.close().catch(() => {});
+  server.close();
+}
