@@ -1,4 +1,4 @@
-// Emberline v0.1.0 — pure simulation core (no DOM, no Three.js).
+// Emberline v0.2.0 — pure simulation core (no DOM, no Three.js).
 //
 // A 3D turn-based wildfire-containment puzzle. The ONE verb: ACT.
 // Each turn the player performs ONE action — CUT a flammable cell
@@ -54,7 +54,7 @@
 // be. A one-strategy bot (cut-only / douse-only / wind-blind) must
 // fail late hillsides — proven on a synthetic board in the tests.
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 export const SAVE_KEY = 'emberline-save-v1';
 
 export const TOOLS = ['cut', 'douse'];
@@ -198,6 +198,247 @@ export const HILLSIDES = [
       { tool: 'cut', x: 6, y: 5 }, { tool: 'douse', x: 7, y: 4 },
       { tool: 'cut', x: 6, y: 9 }, { tool: 'cut', x: 10, y: 8 },
       { tool: 'cut', x: 4, y: 7 }, { tool: 'douse', x: 5, y: 8 },
+    ],
+  }),
+  parseHillside({
+    id: 4,
+    name: 'Saddleback Draw',
+    hint: 'A wide saddle of pine drops south from the pocket, and the creek runs along the north wall. The tanker waits in the north field.',
+    map: [
+      'TTTTTTTTTTT',
+      'T........WT',
+      'T.##~~~##.T',
+      'T#*******#T',
+      'T#*******#T',
+      'T#TTTTTTT#T',
+      'T#TTTTTTT#T',
+      'T#TTTTTTT#T',
+      'T.........T',
+      'T.........T',
+      'TTTTTTTTTTT',
+    ],
+    budget: 12, parActions: 7,
+    parPath: [
+      { tool: 'cut', x: 2, y: 5 }, { tool: 'cut', x: 3, y: 5 },
+      { tool: 'cut', x: 4, y: 5 }, { tool: 'cut', x: 8, y: 6 },
+      { tool: 'cut', x: 7, y: 6 }, { tool: 'cut', x: 5, y: 6 },
+      { tool: 'cut', x: 6, y: 7 },
+    ],
+  }),
+  parseHillside({
+    id: 5,
+    name: 'Village Edge',
+    hint: 'Six cabins stand in a row to the south and two more face the scrub draw in the east. The fire is already lit in the pocket between them.',
+    map: [
+      '###########',
+      'T.........T',
+      'T.########T',
+      '##******..H',
+      '##******..H',
+      '##******###',
+      '##TTTTTT###',
+      '##TTTTTT###',
+      '##TTTTTT###',
+      '##HHHHHH###',
+      'T.........T',
+    ],
+    budget: 13, parActions: 8,
+    parPath: [
+      { tool: 'cut', x: 8, y: 3 }, { tool: 'cut', x: 8, y: 4 },
+      { tool: 'cut', x: 2, y: 6 }, { tool: 'cut', x: 7, y: 7 },
+      { tool: 'cut', x: 6, y: 7 }, { tool: 'cut', x: 3, y: 7 },
+      { tool: 'cut', x: 4, y: 8 }, { tool: 'cut', x: 5, y: 8 },
+    ],
+  }),
+  parseHillside({
+    id: 6,
+    name: 'Two Rows of Windows',
+    hint: 'Cabins stand north and south of the pocket \u2014 four windows above the north draw, five below the south draw.',
+    map: [
+      '###HHHH####',
+      '###TTTT####',
+      '###TTTT####',
+      '###*****###',
+      '###*****###',
+      '###TTTTT###',
+      '###TTTTT###',
+      '###TTTTT###',
+      'T.........T',
+      'T..HHHHH..T',
+      'TTTTTTTTTTT',
+    ],
+    budget: 14, parActions: 9,
+    parPath: [
+      { tool: 'cut', x: 3, y: 2 }, { tool: 'cut', x: 4, y: 2 },
+      { tool: 'cut', x: 5, y: 2 }, { tool: 'cut', x: 6, y: 1 },
+      { tool: 'cut', x: 3, y: 6 }, { tool: 'cut', x: 4, y: 6 },
+      { tool: 'cut', x: 7, y: 7 }, { tool: 'cut', x: 6, y: 7 },
+      { tool: 'cut', x: 5, y: 7 },
+    ],
+  }),
+  parseHillside({
+    id: 7,
+    name: 'Vane Hollow',
+    hint: 'The lookout vane is still. Cabins stand north, east and south of the pocket, and every draw runs through pine.',
+    map: [
+      '###HHH#####',
+      '###TTT#####',
+      '###TTT#####',
+      '###*****TTH',
+      '###*****TTH',
+      '###*****###',
+      '###TTTTT###',
+      '###TTTTT###',
+      '###TTTTT###',
+      '###HHHHH###',
+      'T.........T',
+    ],
+    budget: 15, parActions: 10,
+    parPath: [
+      { tool: 'cut', x: 3, y: 2 }, { tool: 'cut', x: 4, y: 2 },
+      { tool: 'cut', x: 5, y: 2 }, { tool: 'cut', x: 9, y: 3 },
+      { tool: 'cut', x: 9, y: 4 }, { tool: 'cut', x: 3, y: 7 },
+      { tool: 'cut', x: 7, y: 8 }, { tool: 'cut', x: 6, y: 8 },
+      { tool: 'cut', x: 4, y: 8 }, { tool: 'douse', x: 5, y: 8 },
+    ],
+  }),
+  parseHillside({
+    id: 8,
+    name: 'Creek Bend',
+    hint: 'The creek bends along the north wall and the tanker is parked in the rocks. Cabins stand north, west and south.',
+    map: [
+      '##HHH###W##',
+      '##TTT~~~###',
+      '##******###',
+      'HT******###',
+      'HT******###',
+      '##******###',
+      '##TTTTTT###',
+      '##TTTTTT###',
+      '##TTTTTT###',
+      '##TTTTTT###',
+      '##HHHHHH###',
+    ],
+    budget: 16, parActions: 11,
+    parPath: [
+      { tool: 'cut', x: 2, y: 1 }, { tool: 'cut', x: 3, y: 1 },
+      { tool: 'cut', x: 4, y: 1 }, { tool: 'douse', x: 1, y: 3 },
+      { tool: 'douse', x: 1, y: 4 }, { tool: 'cut', x: 2, y: 7 },
+      { tool: 'cut', x: 7, y: 8 }, { tool: 'cut', x: 6, y: 8 },
+      { tool: 'cut', x: 3, y: 8 }, { tool: 'cut', x: 4, y: 9 },
+      { tool: 'cut', x: 5, y: 9 },
+    ],
+  }),
+  parseHillside({
+    id: 9,
+    name: 'Tanker Track',
+    hint: 'The tanker track ends at the west wall. A scrub draw runs east, and cabin rows stand north and south.',
+    map: [
+      '##HHHH#####',
+      '##TTTT#####',
+      '##TTTT#####',
+      '##******..H',
+      '##******..H',
+      '#W******###',
+      '##TTTTTT###',
+      '##TTTTTT###',
+      '##TTTTTT###',
+      '##TTTTTT###',
+      '##HHHHHH###',
+    ],
+    budget: 17, parActions: 12,
+    parPath: [
+      { tool: 'cut', x: 2, y: 2 }, { tool: 'cut', x: 8, y: 3 },
+      { tool: 'cut', x: 3, y: 2 }, { tool: 'cut', x: 9, y: 4 },
+      { tool: 'cut', x: 5, y: 1 }, { tool: 'cut', x: 4, y: 1 },
+      { tool: 'cut', x: 2, y: 8 }, { tool: 'cut', x: 3, y: 8 },
+      { tool: 'cut', x: 4, y: 8 }, { tool: 'cut', x: 7, y: 9 },
+      { tool: 'cut', x: 6, y: 9 }, { tool: 'cut', x: 5, y: 9 },
+    ],
+  }),
+  parseHillside({
+    id: 10,
+    name: 'Seven Chimneys',
+    hint: 'Seven chimneys smoke in the south row. Four more cabins stand north, and two face the east gap.',
+    map: [
+      '##HHHH#####',
+      '##TTTT#####',
+      '##TTTT#####',
+      '##*******TH',
+      '##*^^^^^*TH',
+      '##*******##',
+      '##TTTTTTT##',
+      '##TTTTTTT##',
+      '##TTTTTTT##',
+      '##TTTTTTT##',
+      '##HHHHHHH##',
+    ],
+    budget: 18, parActions: 13,
+    parPath: [
+      { tool: 'cut', x: 2, y: 2 }, { tool: 'cut', x: 3, y: 2 },
+      { tool: 'cut', x: 4, y: 2 }, { tool: 'douse', x: 9, y: 3 },
+      { tool: 'douse', x: 9, y: 4 }, { tool: 'cut', x: 5, y: 1 },
+      { tool: 'cut', x: 2, y: 8 }, { tool: 'cut', x: 3, y: 8 },
+      { tool: 'cut', x: 4, y: 8 }, { tool: 'cut', x: 8, y: 9 },
+      { tool: 'cut', x: 7, y: 9 }, { tool: 'cut', x: 5, y: 9 },
+      { tool: 'douse', x: 6, y: 9 },
+    ],
+  }),
+  parseHillside({
+    id: 11,
+    name: 'Lookout Ring',
+    hint: 'The creek runs down the west wall. Cabins stand north, east and south \u2014 the ring is nearly closed.',
+    map: [
+      '##HHHHH####',
+      '##TTTTT####',
+      '##TTTTT####',
+      '#~*******TH',
+      '#~*******TH',
+      '#~*******##',
+      '##TTTTTTT##',
+      '##TTTTTTT##',
+      '##TTTTTTT##',
+      '##TTTTTTT##',
+      '##HHHHHHH##',
+    ],
+    budget: 19, parActions: 14,
+    parPath: [
+      { tool: 'cut', x: 2, y: 2 }, { tool: 'cut', x: 3, y: 2 },
+      { tool: 'cut', x: 4, y: 2 }, { tool: 'douse', x: 9, y: 3 },
+      { tool: 'douse', x: 9, y: 4 }, { tool: 'cut', x: 5, y: 1 },
+      { tool: 'douse', x: 6, y: 1 }, { tool: 'cut', x: 2, y: 8 },
+      { tool: 'cut', x: 3, y: 8 }, { tool: 'cut', x: 8, y: 9 },
+      { tool: 'cut', x: 7, y: 9 }, { tool: 'cut', x: 4, y: 9 },
+      { tool: 'douse', x: 5, y: 9 }, { tool: 'douse', x: 6, y: 9 },
+    ],
+  }),
+  parseHillside({
+    id: 12,
+    name: 'Last Ridge',
+    hint: 'Cabins ring the pocket on all four sides. Every draw out of the fire leads to a lit window.',
+    map: [
+      '##HHHH#####',
+      '##TTTT#####',
+      '##******TTH',
+      'HT******TTH',
+      'HT******TTH',
+      '##******###',
+      '##TTTTTT###',
+      '##TTTTTT###',
+      '##TTTTTT###',
+      '##TTTTTT###',
+      '##HHHHHH###',
+    ],
+    budget: 20, parActions: 15,
+    parPath: [
+      { tool: 'cut', x: 2, y: 1 }, { tool: 'cut', x: 3, y: 1 },
+      { tool: 'cut', x: 4, y: 1 }, { tool: 'douse', x: 5, y: 1 },
+      { tool: 'douse', x: 1, y: 3 }, { tool: 'douse', x: 1, y: 4 },
+      { tool: 'douse', x: 9, y: 2 }, { tool: 'douse', x: 9, y: 3 },
+      { tool: 'douse', x: 9, y: 4 }, { tool: 'cut', x: 2, y: 9 },
+      { tool: 'cut', x: 3, y: 9 }, { tool: 'cut', x: 4, y: 9 },
+      { tool: 'douse', x: 5, y: 9 }, { tool: 'douse', x: 6, y: 9 },
+      { tool: 'douse', x: 7, y: 9 },
     ],
   }),
 ];
@@ -625,7 +866,12 @@ export function legalActions(board, state, water) {
 // them). IDA* with a transposition table (hash -> max remaining
 // depth already explored) keeps memory bounded where BFS over full
 // grids would explode; the first solution found at the shallowest
-// depth limit is optimal.
+// depth limit is optimal. The deepening starts at an admissible
+// lower bound (cabinPathLowerBound: vertex-disjoint fire-to-cabin
+// paths, each costing at least one action to block) instead of 1
+// — exact, since the bound never overestimates; on hillsides
+// whose every fire path leads to a distinct cabin the bound is
+// tight and certification is near-instant even at par 15.
 //
 // Action generation is pruned to moves that can matter for
 // containment-par:
@@ -801,6 +1047,77 @@ function solverMoves(board, state, timer, water, opts, remaining = 99) {
   return moves.map(({ tool, x, y }) => ({ tool, x, y }));
 }
 
+// Maximum number of vertex-disjoint paths from burning cells to
+// cabin cells through fuel cells (state FUEL/BURNING/WET on
+// pine/scrub/cabin terrain; CUT/BURNT/rock/water/tanker block).
+// Unit vertex capacities via Dinic max-flow on the split graph.
+function cabinPathLowerBound(board, state) {
+  const { cols, rows, terrain } = board;
+  const n = cols * rows;
+  const passable = (i) => isFuelTerrain(terrain[i])
+    && (state[i] === S.FUEL || state[i] === S.BURNING || state[i] === S.WET);
+  // Node ids: cell i -> in 2i, out 2i+1; source 2n, sink 2n+1.
+  const SRC = 2 * n;
+  const SNK = 2 * n + 1;
+  const graph = Array.from({ length: 2 * n + 2 }, () => []);
+  const addEdge = (u, v, cap) => {
+    graph[u].push({ to: v, cap, rev: graph[v].length });
+    graph[v].push({ to: u, cap: 0, rev: graph[u].length - 1 });
+  };
+  let cabins = 0;
+  for (let i = 0; i < n; i++) {
+    if (!passable(i)) continue;
+    addEdge(2 * i, 2 * i + 1, 1); // vertex capacity 1
+    if (state[i] === S.BURNING) addEdge(SRC, 2 * i, 1);
+    if (terrain[i] === 'cabin') { addEdge(2 * i + 1, SNK, 1); cabins++; }
+    const x = i % cols;
+    const y = (i / cols) | 0;
+    for (const d of DIRS) {
+      const nx = x + d.dx, ny = y + d.dy;
+      if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
+      const ni = ny * cols + nx;
+      if (passable(ni)) addEdge(2 * i + 1, 2 * ni, 1);
+    }
+  }
+  if (cabins === 0) return 0;
+  let flow = 0;
+  const level = new Array(2 * n + 2);
+  const it = new Array(2 * n + 2);
+  const bfs = () => {
+    level.fill(-1);
+    level[SRC] = 0;
+    const q = [SRC];
+    for (let h = 0; h < q.length; h++) {
+      const u = q[h];
+      for (const e of graph[u]) {
+        if (e.cap > 0 && level[e.to] < 0) { level[e.to] = level[u] + 1; q.push(e.to); }
+      }
+    }
+    return level[SNK] >= 0;
+  };
+  const dfsFlow = (u, f) => {
+    if (u === SNK) return f;
+    for (; it[u] < graph[u].length; it[u]++) {
+      const e = graph[u][it[u]];
+      if (e.cap > 0 && level[e.to] === level[u] + 1) {
+        const pushed = dfsFlow(e.to, Math.min(f, e.cap));
+        if (pushed > 0) {
+          e.cap -= pushed;
+          graph[e.to][e.rev].cap += pushed;
+          return pushed;
+        }
+      }
+    }
+    return 0;
+  };
+  while (bfs()) {
+    it.fill(0);
+    let pushed;
+    while ((pushed = dfsFlow(SRC, Infinity)) > 0) flow += pushed;
+  }
+  return flow;
+}
+
 function solveFromState(board, start, maxActions, opts = {}) {
   const maxNodes = opts.maxStates ?? 6000000;
   const simBoard = opts.ignoreWind
@@ -867,7 +1184,21 @@ function solveFromState(board, start, maxActions, opts = {}) {
     return false;
   }
 
-  for (let limit = 1; limit <= maxActions; limit++) {
+  // Admissible lower bound (exactness preserved): the maximum
+  // number of vertex-disjoint fuel paths from burning cells to
+  // cabin cells. Every cabin path must be blocked or the cabin
+  // ignites in the forward spread (a cabin ignition is a loss
+  // even when the cabin was scorched first), fire traverses any
+  // fuel chain (each burning cell delivers at least the catch
+  // heat of every fuel before burning out), and one action acts
+  // on exactly one cell, so it can block at most one
+  // vertex-disjoint path. Wet cells count as fuel (a wet block
+  // still costs the action on that path), ember jumps and the
+  // water economy are ignored (both can only raise the true
+  // cost), so the bound never overestimates the actions needed.
+  // IDA* therefore starts at this limit instead of 1.
+  const lowerBound = cabinPathLowerBound(simBoard, start.state);
+  for (let limit = Math.max(1, lowerBound); limit <= maxActions; limit++) {
     const path = [];
     if (dfs(start.state, start.timer, start.turn, start.water, 0, limit, path)) {
       return { actions: limit, path: [...path] };

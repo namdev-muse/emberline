@@ -1,4 +1,4 @@
-// Emberline v0.1.0 — Three.js presentation layer (M1 core).
+// Emberline v0.2.0 — Three.js presentation layer (M2 hillside craft).
 // Pure sim lives in physics.js (no DOM, no Three.js). This file owns
 // rendering, input, audio, game feel and the screen stack.
 //
@@ -900,7 +900,7 @@ function updateMenuLines() {
   const cleared = Object.keys(save.best).length;
   $('menu-best').textContent = cleared > 0
     ? `${cleared} of ${HILLSIDES.length} hillsides contained — best scores saved per hillside.`
-    : 'Three hillsides to hold. Cut, douse, contain.';
+    : `${HILLSIDES.length} hillsides to hold. Cut, douse, contain.`;
 }
 
 function nextUnclearedId() {
