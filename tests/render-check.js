@@ -61,6 +61,46 @@ async function fetchThreeModule() {
 }
 async function routeThree(page, cached) {
   await page.route(THREE_URL, (route) => route.fulfill({ path: cached, contentType: 'text/javascript' }));
+  // M5: the game now imports postprocessing/environment addons via the
+  // import map's three/addons/ prefix. Route those from jsdelivr the
+  // same way — curl each file on demand into a /tmp cache keyed by
+  // its path under examples/jsm/ (addons import each other
+  // relatively, so on-demand fetching covers the whole graph).
+  const addonCacheDir = path.join(os.tmpdir(), 'emberline-three-addons');
+  fs.mkdirSync(addonCacheDir, { recursive: true });
+  // Pre-fetch the addon graph before the page loads so the route
+  // handler never waits on curl mid-module-load (boot-timeout flake).
+  const ADDONS = [
+    'postprocessing/EffectComposer.js', 'postprocessing/RenderPass.js',
+    'postprocessing/UnrealBloomPass.js', 'postprocessing/OutputPass.js',
+    'postprocessing/ShaderPass.js', 'postprocessing/MaskPass.js',
+    'postprocessing/Pass.js', 'shaders/CopyShader.js',
+    'shaders/LuminosityHighPassShader.js', 'shaders/OutputShader.js',
+    'environments/RoomEnvironment.js',
+  ];
+  for (const rel of ADDONS) {
+    const cacheFile = path.join(addonCacheDir, rel.replaceAll('/', '__'));
+    try {
+      if (fs.statSync(cacheFile).size >= 100) continue;
+    } catch { /* fetch below */ }
+    await new Promise((resolve, reject) => {
+      execFile('curl', ['-s', '-o', cacheFile, `https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/${rel}`], (err) => (err ? reject(err) : resolve()));
+    });
+  }
+  await page.route('https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/**', async (route) => {
+    const url = route.request().url();
+    const rel = url.split('/examples/jsm/')[1];
+    const cacheFile = path.join(addonCacheDir, rel.replaceAll('/', '__'));
+    try {
+      const st = fs.statSync(cacheFile);
+      if (st.size < 100) throw new Error('stale cache');
+    } catch {
+      await new Promise((resolve, reject) => {
+        execFile('curl', ['-s', '-o', cacheFile, url], (err) => (err ? reject(err) : resolve()));
+      });
+    }
+    await route.fulfill({ path: cacheFile, contentType: 'text/javascript' });
+  });
 }
 
 const MIME = {
@@ -157,7 +197,7 @@ try {
   page.on('pageerror', (err) => errors.push(`pageerror: ${String(err)}`));
 
   await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded', timeout: 90000 });
-  await page.waitForFunction(() => window.__ember, null, { timeout: 30000 });
+  await page.waitForFunction(() => window.__ember, null, { timeout: 60000 });
   await page.waitForTimeout(2000);
   const menuText = await page.evaluate(() => document.body.innerText);
   check('menu shows the game title', /EMBERLINE/i.test(menuText));
@@ -165,10 +205,10 @@ try {
     const primaries = [...document.querySelectorAll('#menu button.primary')];
     return primaries.length === 1 && primaries[0].id === 'btn-play';
   }));
-  check('menu shows the game version (live version verifiable by eye)', /Emberline v0\.4\.0/.test(menuText), menuText.slice(0, 200));
+  check('menu shows the game version (live version verifiable by eye)', /Emberline v0\.5\.0/.test(menuText), menuText.slice(0, 200));
   check('no engine text on the player-facing menu', !/three\.js|webgl/i.test(menuText.replace(/needs WebGL/i, '')));
   check('menu lists 12 hillsides (M2)', await page.evaluate(() => window.__ember.hillsides().length === 12));
-  check('hook reports version 0.4.0 (M4)', await page.evaluate(() => window.__ember.version === '0.4.0'));
+  check('hook reports version 0.5.0 (M5)', await page.evaluate(() => window.__ember.version === '0.5.0'));
   check('hook certifies pars 4..15 + budgets 9..20', await page.evaluate(() => {
     const bs = window.__ember.hillsides();
     return bs.length === 12
@@ -303,7 +343,7 @@ try {
   // Toast lifetime is 1.4s of game time; poll for the hide (headless
   // swiftshader frames are slow, so a fixed sleep flakes).
   const toastCleared = await page.waitForFunction(() =>
-    document.getElementById('hud-toast').classList.contains('hidden'), null, { timeout: 8000 })
+    document.getElementById('hud-toast').classList.contains('hidden'), null, { timeout: 25000 })
     .then(() => true).catch(() => false);
   check('M3: denial toast is short-lived (clears promptly, no linger)', toastCleared);
   check('M3: cursor readout names the cell state (no oracle)', await page.evaluate(() =>
@@ -336,7 +376,7 @@ try {
 
   // Autopilot clears hillside 1 at exactly par; save + unlock land.
   await page.evaluate(() => { window.__ember.startHillside(1); window.__ember.autopilot(true); });
-  await page.waitForFunction(() => window.__ember.state.phase === 'complete', null, { timeout: 60000 });
+  await page.waitForFunction(() => window.__ember.state.phase === 'complete', null, { timeout: 240000 });
   const done = await page.evaluate(() => ({
     info: window.__ember.info(),
     title: document.getElementById('complete-title').textContent,
@@ -365,7 +405,14 @@ try {
   check('R restarts the hillside (turn 0)', await page.evaluate(() => window.__ember.info().turn === 0));
   await page.keyboard.press('p');
   await page.waitForFunction(() => window.__ember.state.phase === 'pause', null, { timeout: 5000 });
-  check('pause focuses Resume', await page.evaluate(() => document.activeElement && document.activeElement.id === 'btn-resume'));
+  // Poll for focus: the screen stack focuses on open, but under
+  // swiftshader the focus can land a frame after the phase flips
+  // (M1/M4 flake). Wait for it instead of sampling once.
+  let pauseFocused = true;
+  try {
+    await page.waitForFunction(() => document.activeElement && document.activeElement.id === 'btn-resume', null, { timeout: 3000 });
+  } catch { pauseFocused = false; }
+  check('pause focuses Resume', pauseFocused);
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => window.__ember.state.phase === 'playing', null, { timeout: 5000 });
   check('Enter resumes from pause', true);

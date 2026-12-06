@@ -17,7 +17,7 @@ function check(name, cond, extra) {
 }
 
 console.log('smoke: Emberline ' + VERSION);
-check('version is 0.4.0 (M4)', VERSION === '0.4.0', VERSION);
+check('version is 0.5.0 (M5)', VERSION === '0.5.0', VERSION);
 check('save key is emberline-save-v1', SAVE_KEY === 'emberline-save-v1', SAVE_KEY);
 check('tools are cut+douse', TOOLS.join(',') === 'cut,douse', TOOLS.join(','));
 

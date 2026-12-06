@@ -44,6 +44,42 @@ async function fetchThreeModule() {
 }
 async function routeThree(page, cached) {
   await page.route(THREE_URL, (route) => route.fulfill({ path: cached, contentType: 'text/javascript' }));
+  // M5: route the three/addons/ imports (postprocessing, environment)
+  // from jsdelivr via curl on demand, same cache as render-check.js.
+  const addonCacheDir = path.join(os.tmpdir(), 'emberline-three-addons');
+  fs.mkdirSync(addonCacheDir, { recursive: true });
+  // Pre-fetch the addon graph before the page loads (see render-check.js).
+  const ADDONS = [
+    'postprocessing/EffectComposer.js', 'postprocessing/RenderPass.js',
+    'postprocessing/UnrealBloomPass.js', 'postprocessing/OutputPass.js',
+    'postprocessing/ShaderPass.js', 'postprocessing/MaskPass.js',
+    'postprocessing/Pass.js', 'shaders/CopyShader.js',
+    'shaders/LuminosityHighPassShader.js', 'shaders/OutputShader.js',
+    'environments/RoomEnvironment.js',
+  ];
+  for (const rel of ADDONS) {
+    const cacheFile = path.join(addonCacheDir, rel.replaceAll('/', '__'));
+    try {
+      if (fs.statSync(cacheFile).size >= 100) continue;
+    } catch { /* fetch below */ }
+    await new Promise((resolve, reject) => {
+      execFile('curl', ['-s', '-o', cacheFile, `https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/${rel}`], (err) => (err ? reject(err) : resolve()));
+    });
+  }
+  await page.route('https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/**', async (route) => {
+    const url = route.request().url();
+    const rel = url.split('/examples/jsm/')[1];
+    const cacheFile = path.join(addonCacheDir, rel.replaceAll('/', '__'));
+    try {
+      const st = fs.statSync(cacheFile);
+      if (st.size < 100) throw new Error('stale cache');
+    } catch {
+      await new Promise((resolve, reject) => {
+        execFile('curl', ['-s', '-o', cacheFile, url], (err) => (err ? reject(err) : resolve()));
+      });
+    }
+    await route.fulfill({ path: cacheFile, contentType: 'text/javascript' });
+  });
 }
 const DOCS_DIR = path.join(GAME_DIR, 'docs', 'screenshots');
 const SIZES = [
