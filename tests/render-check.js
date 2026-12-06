@@ -1,4 +1,4 @@
-// Emberline v0.3.0 — headless browser render check.
+// Emberline v0.4.0 — headless browser render check.
 // Serves the game dir over local HTTP, loads it in a headless browser,
 // and asserts the M2 build by hook and by eye:
 //   - the menu renders over a LIVE demo (the demo crew replays the
@@ -165,10 +165,10 @@ try {
     const primaries = [...document.querySelectorAll('#menu button.primary')];
     return primaries.length === 1 && primaries[0].id === 'btn-play';
   }));
-  check('menu shows the game version (live version verifiable by eye)', /Emberline v0\.3\.0/.test(menuText), menuText.slice(0, 200));
+  check('menu shows the game version (live version verifiable by eye)', /Emberline v0\.4\.0/.test(menuText), menuText.slice(0, 200));
   check('no engine text on the player-facing menu', !/three\.js|webgl/i.test(menuText.replace(/needs WebGL/i, '')));
   check('menu lists 12 hillsides (M2)', await page.evaluate(() => window.__ember.hillsides().length === 12));
-  check('hook reports version 0.3.0 (M3)', await page.evaluate(() => window.__ember.version === '0.3.0'));
+  check('hook reports version 0.4.0 (M4)', await page.evaluate(() => window.__ember.version === '0.4.0'));
   check('hook certifies pars 4..15 + budgets 9..20', await page.evaluate(() => {
     const bs = window.__ember.hillsides();
     return bs.length === 12
@@ -435,6 +435,56 @@ try {
     document.querySelectorAll('#hud-cabins-pips .cabin-pip').length === 1
     && /1\/1/.test(document.getElementById('hud-cabins-count').textContent)));
   await shot(page, 'portrait-1080x2340.png');
+
+  // M4 live systems: wind compass + tank gauge unlock per hillside.
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.evaluate(() => window.__ember.startHillside(2));
+  await page.waitForTimeout(800);
+  check('M4: H2 wind live (compass WIND S, chip unlocked, tank sealed)', await page.evaluate(() =>
+    document.getElementById('compass-label').textContent === 'WIND S'
+    && document.getElementById('chip-wind').textContent.trim() === 'WIND S'
+    && !document.getElementById('chip-wind').classList.contains('locked')
+    && document.getElementById('hud-water-count').textContent === 'SEALED'
+    && window.__ember.info().wind === 'S'),
+    await page.evaluate(() => document.getElementById('compass-label').textContent));
+  await page.evaluate(() => window.__ember.startHillside(3));
+  await page.waitForTimeout(800);
+  check('M4: H3 tank live (gauge 4/4, chip TANK 4/4, calm compass)', await page.evaluate(() =>
+    document.getElementById('hud-water-count').textContent === '4/4'
+    && document.getElementById('chip-water').textContent.trim() === 'TANK 4/4'
+    && !document.getElementById('chip-water').classList.contains('locked')
+    && document.getElementById('compass-label').textContent === 'CALM'
+    && window.__ember.info().water === 4),
+    await page.evaluate(() => document.getElementById('hud-water-count').textContent));
+  check('M4: H3 douse spends water (gauge 3/4, water stream fires)', await page.evaluate(() => {
+    window.__ember.act('douse', 7, 4);
+    return window.__ember.info().water === 3
+      && document.getElementById('hud-water-count').textContent === '3/4'
+      && window.__ember.feel().waterAlive > 0;
+  }));
+  check('M4: H3 refill at tanker restores gauge', await page.evaluate(() => {
+    window.__ember.act('douse', 9, 7);
+    return window.__ember.info().water === 4
+      && document.getElementById('hud-water-count').textContent === '4/4';
+  }));
+  await page.evaluate(() => window.__ember.startHillside(11));
+  await page.waitForTimeout(800);
+  check('M4: H11 wind+embers+tank live (WIND E, tank 4/4, emberEvery 4)', await page.evaluate(() => {
+    const i = window.__ember.info();
+    return i.wind === 'E' && i.emberEvery === 4 && i.waterEnabled === true && i.tankCap === 4
+      && document.getElementById('compass-label').textContent === 'WIND E';
+  }), await page.evaluate(() => JSON.stringify(window.__ember.info())));
+  check('M4: empty tank denies by name on a live hillside', await page.evaluate(() => {
+    window.__ember.startHillside(5); // tank 3
+    window.__ember.act('douse', 2, 1);
+    window.__ember.act('douse', 3, 1);
+    window.__ember.act('douse', 4, 1);
+    const dry = window.__ember.info().water === 0;
+    window.__ember.act('douse', 5, 1);
+    return dry && window.__ember.feel().lastDenied === 'emptytank'
+      && /Tank is empty/i.test(document.getElementById('hud-toast').textContent);
+  }), await page.evaluate(() => document.getElementById('hud-toast').textContent));
+  await shot(page, 'm4-late-1280x720.png');
 
   check('zero console errors and zero page errors', errors.length === 0, errors.slice(0, 5).join(' | '));
 } finally {

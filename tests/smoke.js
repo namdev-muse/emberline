@@ -1,4 +1,4 @@
-// Emberline v0.3.0 — smoke tests for the pure sim (physics.js).
+// Emberline v0.4.0 — smoke tests for the pure sim (physics.js).
 // Run: node tests/smoke.js
 import {
   VERSION, SAVE_KEY, TOOLS, WET_TURNS, FUEL, S, SCORE,
@@ -17,7 +17,7 @@ function check(name, cond, extra) {
 }
 
 console.log('smoke: Emberline ' + VERSION);
-check('version is 0.3.0 (M3)', VERSION === '0.3.0', VERSION);
+check('version is 0.4.0 (M4)', VERSION === '0.4.0', VERSION);
 check('save key is emberline-save-v1', SAVE_KEY === 'emberline-save-v1', SAVE_KEY);
 check('tools are cut+douse', TOOLS.join(',') === 'cut,douse', TOOLS.join(','));
 
@@ -29,8 +29,11 @@ check('solver pars strictly increasing 4..15 (+1 each, no cliff)',
 check('budgets are par+5 (9..20)',
   HILLSIDES.map((b) => b.budget).join(',') === '9,10,11,12,13,14,15,16,17,18,19,20',
   HILLSIDES.map((b) => b.budget).join(','));
-check('M2: depth systems still cold on all 12 (no wind schedule, no embers, water off)',
-  HILLSIDES.every((b) => b.windSchedule === null && b.emberEvery === 0 && b.waterEnabled === false));
+check('M4: depth systems live per hillside (wind H2, water H3, both H4+, embers H7+)', (() => {
+  const sig = HILLSIDES.map((b) => `${b.windSchedule ? b.windSchedule.map((e) => e.dir).join('>') : '-'}|e${b.emberEvery}|${b.waterEnabled ? 'w' + b.tankCap : 'off'}`).join(' ');
+  const want = '-|e0|off S|e0|off -|e0|w4 -|e0|w4 S|e0|w3 -|e0|w3 E|e4|w3 W|e4|w3 E|e4|w3 E|e4|w3 E|e4|w4 -|e0|w9';
+  return sig === want;
+})(), HILLSIDES.map((b) => `${b.windSchedule ? b.windSchedule.map((e) => e.dir).join('>') : '-'}|e${b.emberEvery}|${b.waterEnabled ? 'w' + b.tankCap : 'off'}`).join(' '));
 check('hillside sizes 11x9 / 11x10 / 11x10 / 11x11 x9',
   HILLSIDES.map((b) => `${b.cols}x${b.rows}`).join(',') === '11x9,11x10,11x10,11x11,11x11,11x11,11x11,11x11,11x11,11x11,11x11,11x11',
   HILLSIDES.map((b) => `${b.cols}x${b.rows}`).join(','));
@@ -57,8 +60,8 @@ for (const board of HILLSIDES) {
     `phase=${run.phase} turn=${run.turn}`);
   check(`H${board.id} par replay ranks S`, rankFor(run) === 'S', rankFor(run));
 }
-check('scores at par are 1920/1930/2360/2020/5570/6080/6400/6800/7310/7810/8300/8750', (() => {
-  const want = [1920, 1930, 2360, 2020, 5570, 6080, 6400, 6800, 7310, 7810, 8300, 8750];
+check('scores at par are 1920/1940/2360/2020/5530/6070/6390/6800/7300/7800/8290/8750 (M4 routes)', (() => {
+  const want = [1920, 1940, 2360, 2020, 5530, 6070, 6390, 6800, 7300, 7800, 8290, 8750];
   return HILLSIDES.every((b, i) => {
     const run = createRun(b);
     for (const m of b.parPath) act(run, m.tool, m.x, m.y);
@@ -191,7 +194,7 @@ const H1 = HILLSIDES[0];
   const H3 = HILLSIDES[2];
   const run = createRun(H3);
   check('denial cut tanker -> tanker', act(run, 'cut', 9, 7) === false && run.deniedReason === 'tanker', run.deniedReason);
-  check('denial douse tanker (economy locked) -> water', act(run, 'douse', 9, 7) === false && run.deniedReason === 'water', run.deniedReason);
+  check('denial douse tanker with full tank (economy live, M4) -> tankfull', act(run, 'douse', 9, 7) === false && run.deniedReason === 'tankfull', run.deniedReason);
   check('denial cut cabin -> cabin', act(run, 'cut', 4, 8) === false && run.deniedReason === 'cabin', run.deniedReason);
   check('denial douse cabin -> cabin', act(run, 'douse', 4, 8) === false && run.deniedReason === 'cabin', run.deniedReason);
 }
@@ -426,6 +429,30 @@ check('M3: feedback trauma stays inside its tier band', Object.entries(FEEDBACK)
   const band = FEEDBACK_TIERS[f.tier];
   return band && f.trauma >= band.trauma[0] && f.trauma <= band.trauma[1] && f.hitStop === band.hitStop;
 }));
+
+// --- M4 live systems on real hillsides ---------------------------------------
+check('M4: H2 wind blows south from turn 1', windAt(HILLSIDES[1], 1) === 'S' && windAt(HILLSIDES[1], 9) === 'S');
+check('M4: H1/H3/H4/H6/H12 calm by design (symmetric rings + burnout guard)', [0, 2, 3, 5, 11].every((i) => windAt(HILLSIDES[i], 5) === null));
+{
+  const run = createRun(HILLSIDES[2]); // H3 tank 4
+  check('M4: H3 starts with tank 4/4', run.water === 4 && run.board.tankCap === 4);
+  act(run, 'douse', 7, 4); // parPath douse (burning)
+  check('M4: H3 douse costs 1 water (3 left)', run.water === 3, `water=${run.water}`);
+  check('M4: H3 refill at tanker restores tank', act(run, 'douse', 9, 7) === true && run.water === 4 && run.lastEvent.kind === 'refill');
+}
+{
+  // Drain H5 tank (cap 3) with wets, then empty-tank denial + refill.
+  const run = createRun(HILLSIDES[4]);
+  act(run, 'douse', 2, 1); act(run, 'douse', 3, 1); act(run, 'douse', 4, 1);
+  check('M4: H5 tank drains to empty after 3 douses', run.water === 0, `water=${run.water} phase=${run.phase}`);
+  check('M4: empty tank denies douse by name (emptytank)', act(run, 'douse', 5, 1) === false && run.deniedReason === 'emptytank', run.deniedReason);
+  check('M4: refill at north-field tanker works', act(run, 'douse', 1, 1) === true && run.water === 3);
+}
+check('M4: ember hillsides jump every 4th turn (H7-H11)', [6, 7, 8, 9, 10].every((i) => HILLSIDES[i].emberEvery === 4));
+// (Bound honesty under wind is covered above: every par certification
+// asserts sol.actions === parActions AND the parPath replay wins in
+// exactly parActions turns — a bound that overestimated under wind
+// would fail the replay-turn check.)
 
 console.log(`\nsmoke: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

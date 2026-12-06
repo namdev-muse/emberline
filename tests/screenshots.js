@@ -1,4 +1,4 @@
-// Emberline v0.3.0 — size sweep screenshots.
+// Emberline v0.4.0 — size sweep screenshots.
 // Serves the game dir over local HTTP and captures the menu +
 // gameplay at 1280x720, 2560x1080 and 1080x2340 (portrait), plus
 // hillsides 2 and 3 and a fail state at 1280x720 (active-play
@@ -175,6 +175,26 @@ try {
       await page.waitForTimeout(1500);
       await snap(page, path.join(SHOTS_DIR, 'hillside3-1280x720.png'));
       console.log('  hillside3-1280x720.png');
+
+      // M4 late-game evidence: hillside 11 mid-route (wind east,
+      // embers armed, tank live) + hillside 12 ring at start.
+      await page.evaluate(() => {
+        window.__ember.startHillside(11);
+        const sol = window.__ember.solution(11);
+        for (const m of sol.path.slice(0, 6)) window.__ember.act(m.tool, m.x, m.y);
+      });
+      await page.waitForTimeout(1500);
+      await snap(page, path.join(SHOTS_DIR, 'hillside11-1280x720.png'));
+      console.log('  hillside11-1280x720.png');
+
+      await page.evaluate(() => {
+        window.__ember.startHillside(12);
+        const sol = window.__ember.solution(12);
+        for (const m of sol.path.slice(0, 6)) window.__ember.act(m.tool, m.x, m.y);
+      });
+      await page.waitForTimeout(1500);
+      await snap(page, path.join(SHOTS_DIR, 'hillside12-1280x720.png'));
+      console.log('  hillside12-1280x720.png');
 
       // Fail state: waste the whole budget cutting far corners.
       await page.evaluate(() => {

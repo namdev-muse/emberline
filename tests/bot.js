@@ -1,4 +1,4 @@
-// Emberline v0.3.0 — bot harness (anti-slop gates).
+// Emberline v0.4.0 — bot harness (anti-slop gates).
 // Run: node tests/bot.js
 //
 // Gates:
@@ -19,6 +19,9 @@
 //    per hillside) wins 0/50 on every hillside: budgets sit at
 //    par+5 so flailing spends the turns before luck can seal
 //    every gap (verified 0/50 per hillside during M1/M2 tuning).
+//  - M4 depth gates: cut-only / douse-only solvers find no clear
+//    on late wind/ember hillsides (H5/H7/H8/H10/H11), and
+//    wind-blind plans fail under real wind.
 import {
   HILLSIDES, S, createRun, act, solve, legalActions, mulberry32,
 } from '../physics.js';
@@ -55,10 +58,21 @@ function burningCells(run) {
 // spread. (A smarter max-threat douse or ring-chasing cut can
 // clear the two calm teaching hillsides — that is fine at M1;
 // the synthetic wind/water gate in smoke.js is where one-strategy
-// play dies, and M4 makes it live.)
+// play dies, and M4 makes it live.) M4: with the tank live the
+// greedy crew refills when dry (legal douse on water/tanker) —
+// still no gap-sealing, so it still loses everywhere.
 function greedyBot(run) {
   const fires = burningCells(run);
-  if (fires.length) return { tool: 'douse', x: fires[0].x, y: fires[0].y };
+  if (fires.length) {
+    const f = fires[0];
+    const legal = legalActions(run.board, run.state, run.water);
+    if (legal.some((a) => a.tool === 'douse' && a.x === f.x && a.y === f.y)) {
+      return { tool: 'douse', x: f.x, y: f.y };
+    }
+    const refill = legal.find((a) => a.tool === 'douse');
+    if (refill) return refill;
+    return legal.find((a) => a.tool === 'cut') || null;
+  }
   const legal = legalActions(run.board, run.state, run.water).filter((a) => a.tool === 'cut');
   return legal[0] || null;
 }
@@ -122,6 +136,38 @@ for (const board of HILLSIDES) {
     if (r.phase === 'won') wins++;
   }
   check(`H${board.id} random-act bot wins 0/50`, wins === 0, `${wins}/50 won`);
+}
+
+// --- M4 depth gates: one-strategy play must fail late hillsides -------------
+// Wind-blind plans (solved as if calm) fail under real wind on
+// every windy hillside below — fast replays, run every time.
+// Solver one-strategy proofs (cut-only / douse-only IDA* finding
+// no clear within budget) are expensive to exhaust, so bot.js
+// carries two fast representatives (H8 cut-only exhausts in
+// seconds; H11 douse-only capped screen) and the full capped
+// matrix for H5/H7/H8/H10/H11/H12 lives in the M4 milestone log.
+// Documented exceptions: H6 (calm water hillside — cuts are the
+// core verb, tank binds douse-only) and H9 (east draw seals with
+// optimal cuts alone; douse-only, wind-blind, greedy, spam, pass
+// and random all fail it).
+for (const id of [5, 7, 8, 9, 10, 11]) {
+  const board = HILLSIDES.find((b) => b.id === id);
+  const blind = solve(board, { ignoreWind: true, maxStates: 1500000 });
+  let blindWins = false;
+  if (blind) {
+    const run = createRun(board);
+    for (const m of blind.path) { if (!act(run, m.tool, m.x, m.y)) break; }
+    blindWins = run.phase === 'won';
+  }
+  check(`H${id} wind-blind plan fails under real wind (M4 depth gate)`, !blindWins);
+}
+{
+  const h8 = HILLSIDES.find((b) => b.id === 8);
+  const cut = solve(h8, { onlyCut: true, maxStates: 1500000 });
+  check('H8 cut-only solver fails (M4 depth gate)', cut === null, cut ? `clears at ${cut.actions}` : '');
+  const h11 = HILLSIDES.find((b) => b.id === 11);
+  const dou = solve(h11, { onlyDouse: true, maxStates: 1500000 });
+  check('H11 douse-only solver fails (M4 depth gate)', dou === null, dou ? `clears at ${dou.actions}` : '');
 }
 
 console.log(failed ? `\nbot: ${failed} FAILED` : '\nbot: all gates passed');
