@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Emberline — Wildfire Containment Puzzle</title>
+<meta name="description" content="Emberline: a 3D turn-based wildfire-containment puzzle. Cut firebreaks and douse spot fires across a dusk pine-forest hillside, turn by turn, and contain the blaze before it takes the cabins. Reading the wind is the skill.">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="game-container"></div>
+<div id="vignette" class="vignette" aria-hidden="true"></div>
+<div id="hit-flash" class="hit-flash" aria-hidden="true"></div>
+
+<!-- HUD: the turns gauge is the biggest number on screen -->
+<div id="hud" class="hidden">
+  <div class="hud-left">
+    <span id="hud-hillside">Hillside 1 — First Smoke</span>
+    <span id="hud-time">Time 0:00</span>
+    <span id="hud-score">Score 0</span>
+    <span id="hud-actions" class="hud-actions">Actions 0 · par 4</span>
+  </div>
+  <div class="hud-mid">
+    <span id="hud-turns" class="hud-turns" title="Turns remaining">TURNS 9</span>
+    <span id="hud-turns-bar" class="hud-turns-bar" aria-hidden="true"><span id="hud-turns-fill"></span></span>
+    <span id="hud-burning" class="hud-burning"><span class="hud-burning-label">BURNING</span><span id="hud-burning-count">0</span></span>
+    <span id="hud-cabins" class="hud-cabins"><span class="hud-cabins-label">CABINS</span><span id="hud-cabins-pips"></span><span id="hud-cabins-count">0/0</span></span>
+  </div>
+  <div class="hud-right">
+    <span class="tool-group" role="group" aria-label="Crew tool">
+      <button id="tool-cut" class="tool-btn selected" type="button" aria-pressed="true">✂ CUT</button>
+      <button id="tool-douse" class="tool-btn" type="button" aria-pressed="false">💧 DOUSE</button>
+    </span>
+    <button id="chip-wind" class="chip locked" type="button" aria-label="Wind (calm — locked)">? WIND</button>
+    <button id="chip-water" class="chip locked" type="button" aria-label="Water tank (sealed — locked)">? TANK</button>
+    <button id="btn-mute-hud" class="icon-btn" type="button" aria-label="Toggle sound">Sound: On</button>
+    <button id="btn-pause" class="icon-btn" type="button" aria-label="Pause game">Pause</button>
+  </div>
+  <p id="hud-hint" class="hud-hint"></p>
+</div>
+<div id="hud-toast" class="hud-toast hidden" aria-hidden="true"></div>
+<div id="pops" class="pops" aria-hidden="true"></div>
+<div id="sr-status" class="sr-only" role="status" aria-live="polite"></div>
+
+<!-- Main menu over the live animated hillside -->
+<div id="menu" class="overlay">
+  <div class="panel panel-menu">
+    <p class="title-rule" aria-hidden="true"><span></span>▲<span></span></p>
+    <h1>EMBERLINE</h1>
+    <p class="title-sub" aria-hidden="true">— cut · douse · contain —</p>
+    <p class="tagline">A dusk pine-forest hillside, a blaze on the move, and one crew with a saw and a water tank. Cut firebreaks, douse spot fires, and contain the fire before it takes the cabins.</p>
+    <p id="webgl-error" class="webgl-error hidden">3D graphics couldn't start in this browser — Emberline needs WebGL. Try a recent Chrome, Edge or Firefox on a device with graphics support.</p>
+    <div class="menu-actions">
+      <button id="btn-play" class="btn primary" type="button">Play</button>
+      <button id="btn-hillsides" class="btn" type="button">Hillsides</button>
+      <button id="btn-howto" class="btn" type="button">How to Play</button>
+      <button id="btn-settings" class="btn" type="button">Settings</button>
+      <button id="btn-mute-menu" class="btn small" type="button">Sound: On</button>
+      <p id="menu-best" class="menu-best"></p>
+      <p id="menu-version" class="menu-version">Emberline v0.1.0</p>
+    </div>
+  </div>
+</div>
+
+<!-- Hillside select -->
+<div id="hillsides" class="overlay hidden">
+  <div class="panel">
+    <h2>Hillsides</h2>
+    <div id="hillside-grid" class="track-select" aria-label="All hillsides"></div>
+    <p id="hillsides-hint" class="set-hint"></p>
+    <button id="btn-hillsides-back" class="btn primary" type="button">Back to Menu</button>
+  </div>
+</div>
+
+<!-- How to play -->
+<div id="howto" class="overlay hidden">
+  <div class="panel">
+    <h2>How to Play</h2>
+    <ul class="howto-list">
+      <li><strong>One action per turn.</strong> Pick a tool — <strong>CUT</strong> a flammable cell into a firebreak, or <strong>DOUSE</strong> a cell (extinguish a burning cell, or wet flammable ground so it resists ignition) — then click a cell, or move the cursor with arrow keys / WASD and press Enter. After your action, the fire spreads one step.</li>
+      <li><strong>Contain the blaze</strong> — no burning cell can ignite anything new — with <strong>every cabin standing</strong>, inside the turn budget. Burnt ground stays black; saved cabins keep their windows lit.</li>
+      <li>Fire heats its neighbours: scrub catches fast, pine slower. Scorched ground (smoking) is about to catch. Denied actions cost nothing and always name the reason. There is <strong>no suggested cut</strong>: reading the hillside is the skill.</li>
+      <li>Score: 1000 for containment, 500 per cabin saved, 10 per forest cell left standing, 50 per turn spare. Best score and rank (S within 1 action of par · A within 4 · B any other clear) are saved per hillside; clearing unlocks the next. Restart is instant with a fresh hillside — failure is cheap.</li>
+      <li><strong>Wind + embers</strong> and the <strong>water tank</strong> arrive in later hillsides (the ? chips name their locks). For now the air is calm and the tank is sealed — learn the cut and the douse first.</li>
+    </ul>
+    <h3>Controls</h3>
+    <ul class="howto-list">
+      <li>Click a cell: act with the selected tool &middot; Arrows / WASD: move cursor, Enter: act</li>
+      <li>C: cut tool &middot; X: douse tool &middot; Tab: switch tool &middot; R: restart hillside &middot; P: pause &middot; M: mute &middot; Esc closes a panel</li>
+    </ul>
+    <button id="btn-howto-close" class="btn primary" type="button">Got it</button>
+  </div>
+</div>
+
+<!-- Settings -->
+<div id="settings" class="overlay hidden">
+  <div class="panel">
+    <h2>Settings</h2>
+    <label class="slider-row">Volume
+      <input id="volume-range" type="range" min="0" max="100" value="80" aria-label="Volume">
+      <span id="volume-value">80%</span>
+    </label>
+    <label class="slider-row">Screen shake
+      <input id="shake-range" type="range" min="0" max="100" value="100" aria-label="Screen shake strength">
+      <span id="shake-value">100%</span>
+    </label>
+    <label class="toggle-row">Music
+      <input id="music-toggle" type="checkbox" checked aria-label="Music on or off">
+    </label>
+    <label class="toggle-row">Sound effects
+      <input id="sfx-toggle" type="checkbox" checked aria-label="Sound effects on or off">
+    </label>
+    <label class="toggle-row">Reduce flashing
+      <input id="reduce-flashing" type="checkbox" aria-label="Reduce flashing — no bright flashes">
+    </label>
+    <label class="slider-row">Text size
+      <select id="text-size-select" aria-label="Text size">
+        <option value="normal">Normal</option>
+        <option value="large">Large</option>
+        <option value="xlarge">Extra large</option>
+      </select>
+    </label>
+    <label class="toggle-row">High contrast
+      <input id="high-contrast-toggle" type="checkbox" aria-label="High contrast — brighter text and panels">
+    </label>
+    <p id="perf-readout" class="perf-line">Performance: — fps</p>
+    <button id="btn-settings-close" class="btn primary" type="button">Back to Menu</button>
+  </div>
+</div>
+
+<!-- Hillside complete -->
+<div id="complete" class="overlay hidden">
+  <div class="panel">
+    <h2 id="complete-title">Fire Contained</h2>
+    <p id="complete-score" class="big-score">Score 0</p>
+    <p id="complete-parts"></p>
+    <p id="complete-detail"></p>
+    <p id="complete-rank" class="complete-best"></p>
+    <button id="btn-next" class="btn primary" type="button">Next Hillside</button>
+    <button id="btn-replay" class="btn" type="button">Ride Again</button>
+    <button id="btn-menu-complete" class="btn" type="button">Main Menu</button>
+  </div>
+</div>
+
+<!-- Fire out of control -->
+<div id="gameover" class="overlay hidden">
+  <div class="panel">
+    <h2 id="gameover-title">The Fire Ran Free</h2>
+    <p id="gameover-detail"></p>
+    <button id="btn-retry" class="btn primary" type="button">Try Again</button>
+    <button id="btn-menu-gameover" class="btn" type="button">Main Menu</button>
+  </div>
+</div>
+
+<!-- Pause -->
+<div id="pause" class="overlay hidden">
+  <div class="panel">
+    <h2>Paused</h2>
+    <button id="btn-resume" class="btn primary" type="button">Resume</button>
+    <button id="btn-restart" class="btn" type="button">Restart Hillside</button>
+    <button id="btn-quit" class="btn" type="button">Quit to Menu</button>
+    <button id="btn-mute-pause" class="btn small" type="button">Sound: On</button>
+  </div>
+</div>
+
+<script type="module" src="game.js"></script>
+</body>
+</html>

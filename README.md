@@ -1,0 +1,59 @@
+# Emberline
+
+A 3D turn-based wildfire-containment puzzle built with Three.js. One dusk pine-forest hillside, one blaze on the move, one crew with a saw and a water tank. Cut firebreaks, douse spot fires, and contain the fire before it takes the cabins. Reading the hillside is the skill.
+
+**Status: v0.1.0 — M1 core** (3 hillsides, solver pars 4 → 5 → 6, budgets par+5; ranks S ≤ par+1 / A ≤ par+4. The two depth systems — wind schedule + ember jumps, and the water-tank economy — are sim-complete and unit-tested but **locked in the UI** behind "?" chips that name their locks; M1 hillsides run in calm air with a sealed tank so the core verb is taught clean. A synthetic late-style board in the smoke tests proves one-strategy play (cut-only / douse-only / wind-blind) cannot clear once the systems are live.) Local play: `npm run serve` (port 8958), then open the printed URL.
+
+![Emberline menu — the demo crew at work behind the panels](docs/screenshots/menu-1280x720.png)
+
+![Hillside gameplay — cutting a firebreak ahead of the front](docs/screenshots/gameplay-1280x720.png)
+
+3 hand-crafted hillsides with solver-certified pars in a rising difficulty curve (par 4 → 5 → 6), a live animated menu (a demo crew replays the solver route behind the panels), full feedback bundles for every event (saw-cut / douse splash / wet ground / named denials / ignition flare / containment bell / fail / restart — burnt ground stays black, saved cabins keep their windows lit, smoke thins as the fire is contained), Web Audio SFX + generative music that lifts as containment closes in, particles / trauma shake / hit-stop, per-hillside best scores with S/A/B clear ranks, accessibility toggles, and bot-verified sim rules. **Depth systems (seeded at M1, locked):** wind blows the spread downwind (+2 heat downwind, +0 upwind) and every Nth turn embers jump two cells downwind over single-cell breaks; each douse costs 1 water and the tank refills only at water/tanker cells, while wet ground resists ignition for 3 turns. The systems interact: wind timing decides where breaks must be two cells thick, and the tank decides when you can afford to wet them instead.
+
+## How to play
+
+- **One action per turn.** Pick a tool — **CUT** a flammable cell into a firebreak, or **DOUSE** a cell (extinguish a burning cell, or wet flammable ground so it resists ignition) — then click a cell, or move the cursor with arrow keys / WASD and press Enter. After your action, the fire spreads one deterministic step: burning cells heat their neighbours (scrub catches fast, pine slower; scorched, smoking ground is about to catch). Discrete taps only, never holds.
+- **Contain the blaze** — no burning cell can ignite anything new — with **every cabin standing**, inside the turn budget. Win is checked before the budget fail, so containing on the last turn still wins.
+- Denied actions cost nothing and always name the reason ("Rock won't cut", "It's burning — douse it", "That's a cabin — protect it, don't touch it"). There is **no suggested cut**: reading the hillside is the skill. Restart is instant with a fresh hillside — failure is cheap.
+- Score: 1000 for containment + 500 per cabin saved + 10 per forest cell left standing + 50 per turn spare. Best score and rank (S within 1 action of par · A within 4 · B any other clear) are saved per hillside; clearing unlocks the next.
+- **Wind + embers** and the **water tank** arrive in later hillsides (the ? chips name their locks). For now the air is calm and the tank is sealed — learn the cut and the douse first.
+
+## Hillsides (3)
+
+| # | Hillside | Size | Cabins | Par actions | Budget (turns) | Identity |
+|---|----------|------|--------|-------------|----------------|----------|
+| 1 | First Smoke | 11×9 | 0 | 4 | 9 | Teaching hillside — a wide fire wave boxed in rock with two gaps (south + east); seal them before the blaze walks out |
+| 2 | Windvane Ridge | 11×10 | 0 | 5 | 10 | Three gaps reached at different times, a creek to read; the lookout vane is still — calm air, spread-reading is the lesson |
+| 3 | Cabin Hollow | 11×10 | 1 | 6 | 11 | A cabin in the hollow, a spot fire already lit in the clearing, the main blaze coming down the draw — seal, douse, keep the windows lit |
+
+## Design rules
+
+- **One verb: act.** Discrete taps only, never holds — so tap-only playtest tooling can genuinely play it.
+- **No oracle:** no suggested cut, no containment preview, no next-step hint. The HUD shows state only (turns, burning count, scorched count, cabin pips, wind/tank chips). Feedback shows where things *are* (flames, smoke, blackened ground), never where to act.
+- **Every denied act names its reason** (rock / water / tanker / cabin / burning / burnt / cut / wet / empty tank / full tank / off the hillside) — never silence.
+- Budgets sit at solver par + 5, so flailing spends the turns before luck can seal every gap (random-act bot: 0/50 per hillside; greedy flame-chasing, spam and pass bots lose everywhere).
+- **Depth systems seeded at M1:** wind schedule + ember jumps and the water economy are sim-complete and unit-tested (including a synthetic gate where cut-only, douse-only and wind-blind solvers all fail), locked in the UI until later milestones.
+
+## Tech
+
+- Three.js **0.160.0** pinned via jsdelivr import map (`three` + `three/addons/`), no build step, static files.
+- `physics.js` is a pure, deterministic simulation core (grid hillsides, cut/douse/spread rules, named denials, exact IDA* solver over cell-state grid + turn + water, wind/ember/water rules — no DOM/Three.js, no randomness). `game.js` is the presentation layer (rendering, input, audio, feel, screen stack).
+- ACES tone mapping, shadow-casting dusk key light, procedural canvas ground textures, layered-cone pines, gabled cabins with lit windows, lookout tower with flag + wind vane, ridge silhouettes + dusk sun disc. Custom fire-lookout map-table UI kit (charred-wood panels, brass corner screws, stencilled labels) — no generic defaults, no neon.
+- Web Audio synth SFX + generative music that lifts as containment closes. Accessibility toggles: shake %, reduce flashing, text size, high contrast.
+
+## Tests
+
+```sh
+npm test              # smoke + bot gates
+npm run smoke         # sim rules (cut/douse/spread/denials/win/fail/score/rank/save,
+                      # par certification, seeded wind/ember + water rules, one-strategy gate)
+npm run bot           # anti-slop gates: solver clears all 3 hillsides at par;
+                      # greedy/spam/pass bots lose; random-act 0/50 per hillside
+npm run render-check  # headless browser: menu over live demo, real keyboard/click acts,
+                      # named denials, locked chips, autopilot clear at par, deep links, a11y
+npm run screenshots   # size sweep 1280x720 / 2560x1080 / 1080x2340 + hillsides 2/3 + fail
+```
+
+## License
+
+MIT — see [LICENSE](LICENSE).
