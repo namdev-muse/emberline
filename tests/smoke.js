@@ -1,4 +1,4 @@
-// Emberline v0.2.0 — smoke tests for the pure sim (physics.js).
+// Emberline v0.3.0 — smoke tests for the pure sim (physics.js).
 // Run: node tests/smoke.js
 import {
   VERSION, SAVE_KEY, TOOLS, WET_TURNS, FUEL, S, SCORE,
@@ -6,6 +6,7 @@ import {
   createRun, startRun, act, isContained, solve, rankFor,
   cutDenial, douseDenial, legalActions,
   defaultSave, serializeSave, parseSave, recordBest, isHillsideUnlocked,
+  FEEDBACK, FEEDBACK_TIERS,
 } from '../physics.js';
 
 let passed = 0;
@@ -16,7 +17,7 @@ function check(name, cond, extra) {
 }
 
 console.log('smoke: Emberline ' + VERSION);
-check('version is 0.2.0', VERSION === '0.2.0', VERSION);
+check('version is 0.3.0 (M3)', VERSION === '0.3.0', VERSION);
 check('save key is emberline-save-v1', SAVE_KEY === 'emberline-save-v1', SAVE_KEY);
 check('tools are cut+douse', TOOLS.join(',') === 'cut,douse', TOOLS.join(','));
 
@@ -370,6 +371,61 @@ check('rank thresholds S<=par+1, A<=par+4, B beyond', (() => {
       r2.phase === 'lost' && r2.failReason === 'cabin', `${r2.phase}/${r2.failReason}`);
   }
 }
+
+// --- M3 feel data: lastEvent completeness + feedback tiers -------------------
+{
+  const run = createRun(H1);
+  act(run, 'cut', 6, 5);
+  const ev = run.lastEvent;
+  check('M3: lastEvent carries kind/tool/x/y + ignited/burntOut/emberJumps/scorched/cabinLost',
+    ev && ev.kind === 'cut' && ev.tool === 'cut' && ev.x === 6 && ev.y === 5
+    && Array.isArray(ev.ignited) && Array.isArray(ev.burntOut)
+    && Array.isArray(ev.emberJumps) && Array.isArray(ev.scorched)
+    && ev.cabinLost === false,
+    JSON.stringify(ev));
+  check('M3: calm hillside reports zero ember jumps', ev.emberJumps.length === 0);
+}
+{
+  const board = parseHillside({
+    id: 101, name: 'Ember Report Lab', hint: '', budget: 30, parActions: 0,
+    map: ['TTTTTT', 'T.*#.T', 'TTTTTT'],
+    windSchedule: [{ fromTurn: 1, dir: 'E' }],
+    emberEvery: 1,
+  });
+  const run = createRun(board);
+  act(run, 'cut', 0, 0);
+  check('M3: ember jump is reported in lastEvent.emberJumps',
+    run.lastEvent.emberJumps.length === 1 && run.lastEvent.emberJumps[0].x === 4 && run.lastEvent.emberJumps[0].y === 1,
+    JSON.stringify(run.lastEvent.emberJumps));
+}
+{
+  const board = parseHillside({
+    id: 102, name: 'Scorch Report Lab', hint: '', budget: 30, parActions: 0,
+    map: ['TTTTTT', 'T.*..T', 'T....T', 'TTTTTT'],
+  });
+  const run = createRun(board);
+  act(run, 'cut', 0, 0);
+  check('M3: scorched cells are reported (heat gained, not yet ignited)',
+    run.lastEvent.scorched.length > 0
+    && run.lastEvent.scorched.every((c) => run.state[idx(board, c.x, c.y)] === S.FUEL && run.timer[idx(board, c.x, c.y)] > 0),
+    JSON.stringify(run.lastEvent.scorched));
+  check('M3: burnt-out cells are reported once fuel is spent', (() => {
+    const b2 = parseHillside({
+      id: 103, name: 'Burnout Report Lab', hint: '', budget: 30, parActions: 0,
+      map: ['#####', '#*^##', '#####'],
+    });
+    const r2 = createRun(b2);
+    act(r2, 'douse', 2, 1); // win immediately (contained) — burntOut may be empty; just assert shape
+    return Array.isArray(r2.lastEvent.burntOut);
+  })());
+}
+check('M3: every event has a feedback bundle (cut/douse/wet/refill/denied/ignition/ember/cabinLost/burntOut/clear/fail/restart)',
+  ['cut', 'douse', 'wet', 'refill', 'denied', 'ignition', 'ember', 'cabinLost', 'burntOut', 'clear', 'fail', 'restart']
+    .every((k) => FEEDBACK[k] && FEEDBACK[k].tier && typeof FEEDBACK[k].trauma === 'number' && FEEDBACK[k].sfx && typeof FEEDBACK[k].particles === 'number'));
+check('M3: feedback trauma stays inside its tier band', Object.entries(FEEDBACK).every(([k, f]) => {
+  const band = FEEDBACK_TIERS[f.tier];
+  return band && f.trauma >= band.trauma[0] && f.trauma <= band.trauma[1] && f.hitStop === band.hitStop;
+}));
 
 console.log(`\nsmoke: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

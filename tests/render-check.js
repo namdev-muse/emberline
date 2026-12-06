@@ -1,4 +1,4 @@
-// Emberline v0.2.0 — headless browser render check.
+// Emberline v0.3.0 — headless browser render check.
 // Serves the game dir over local HTTP, loads it in a headless browser,
 // and asserts the M2 build by hook and by eye:
 //   - the menu renders over a LIVE demo (the demo crew replays the
@@ -165,10 +165,10 @@ try {
     const primaries = [...document.querySelectorAll('#menu button.primary')];
     return primaries.length === 1 && primaries[0].id === 'btn-play';
   }));
-  check('menu shows the game version (live version verifiable by eye)', /Emberline v0\.2\.0/.test(menuText), menuText.slice(0, 200));
+  check('menu shows the game version (live version verifiable by eye)', /Emberline v0\.3\.0/.test(menuText), menuText.slice(0, 200));
   check('no engine text on the player-facing menu', !/three\.js|webgl/i.test(menuText.replace(/needs WebGL/i, '')));
   check('menu lists 12 hillsides (M2)', await page.evaluate(() => window.__ember.hillsides().length === 12));
-  check('hook reports version 0.2.0', await page.evaluate(() => window.__ember.version === '0.2.0'));
+  check('hook reports version 0.3.0 (M3)', await page.evaluate(() => window.__ember.version === '0.3.0'));
   check('hook certifies pars 4..15 + budgets 9..20', await page.evaluate(() => {
     const bs = window.__ember.hillsides();
     return bs.length === 12
@@ -212,9 +212,21 @@ try {
     const hud = document.getElementById('hud').textContent;
     return /TURNS 9/.test(hud) && /BURNING/.test(hud) && !/suggest|recommend/i.test(hud);
   }), await page.evaluate(() => document.getElementById('hud').textContent.slice(0, 200)));
-  check('dynamic hint names burning + scorched state (no oracle)', await page.evaluate(() =>
-    /burning/.test(document.getElementById('hud-hint').textContent) && /scorched/.test(document.getElementById('hud-hint').textContent)),
+  check('dynamic hint names burning + smoking state (no oracle)', await page.evaluate(() =>
+    /burning/.test(document.getElementById('hud-hint').textContent) && /smoking/.test(document.getElementById('hud-hint').textContent)),
     await page.evaluate(() => document.getElementById('hud-hint').textContent));
+  check('M3 HUD: smoking + tank + compass + cursor readouts present', await page.evaluate(() =>
+    !!document.getElementById('hud-smoking-count')
+    && document.getElementById('hud-water-count').textContent === 'SEALED'
+    && document.getElementById('compass-label').textContent === 'CALM'
+    && /Cursor/.test(document.getElementById('hud-cursor').textContent)),
+    await page.evaluate(() => document.getElementById('hud-cursor').textContent));
+  check('M3: scorched ground is visible in the world (scorch discs)', await page.evaluate(() => {
+    // One wasteful act spreads heat onto plain fuel.
+    window.__ember.act('cut', 0, 0);
+    return window.__ember.feel().scorchedVisible > 0;
+  }));
+  await page.evaluate(() => window.__ember.startHillside(1));
   check('CUT tool selected by default; locked chips show ? WIND / ? TANK', await page.evaluate(() =>
     document.getElementById('tool-cut').classList.contains('selected')
     && document.getElementById('chip-wind').textContent.trim() === '? WIND'
@@ -286,6 +298,25 @@ try {
   check('cutting rock is denied with a named reason (never silence)',
     denied.turn === 2 && denied.deniedFx >= 1 && denied.lastDenied === 'rock' && !denied.hidden && /Rock won't cut/i.test(denied.toast), JSON.stringify(denied));
   check('denied bundle includes shake', denied.trauma > 0.02, JSON.stringify(denied));
+  check('M3: denial flashes the red X marker at the refused cell', await page.evaluate(() =>
+    window.__ember.feel().denialMarkerVisible === true));
+  // Toast lifetime is 1.4s of game time; poll for the hide (headless
+  // swiftshader frames are slow, so a fixed sleep flakes).
+  const toastCleared = await page.waitForFunction(() =>
+    document.getElementById('hud-toast').classList.contains('hidden'), null, { timeout: 8000 })
+    .then(() => true).catch(() => false);
+  check('M3: denial toast is short-lived (clears promptly, no linger)', toastCleared);
+  check('M3: cursor readout names the cell state (no oracle)', await page.evaluate(() =>
+    /Cursor [A-K]\d+ · (Pine|Scrub|Rock|Water|Cabin|Tanker|Firebreak)/.test(document.getElementById('hud-cursor').textContent)),
+    await page.evaluate(() => document.getElementById('hud-cursor').textContent));
+  check('M3: feel counters cover ember/cabinLost/burntOut events', await page.evaluate(() => {
+    const c = window.__ember.feel().fxCounts;
+    return ['ember', 'cabinLost', 'burntOut'].every((k) => typeof c[k] === 'number');
+  }));
+  check('M3: music exposes containment lift + danger state', await page.evaluate(() => {
+    const a = window.__ember.audio();
+    return typeof a.containment === 'number' && typeof a.danger === 'number' && a.voices >= 1;
+  }));
   const deniedBurning = await page.evaluate(() => {
     window.__ember.act('cut', 4, 3); // burning cell on H1
     return { turn: window.__ember.info().turn, toast: document.getElementById('hud-toast').textContent, lastDenied: window.__ember.feel().lastDenied };
